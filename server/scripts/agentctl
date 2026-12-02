@@ -1,0 +1,8 @@
+#!/bin/sh
+# agentctl wrapper: uses the project's .venv if it exists.
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(dirname "$here")"
+if [ -x "$root/.venv/bin/python" ]; then py="$root/.venv/bin/python"
+elif [ -x "$root/.venv/Scripts/python.exe" ]; then py="$root/.venv/Scripts/python.exe"
+else py="python3"; fi
+exec "$py" "$here/agentctl.py" "$@"

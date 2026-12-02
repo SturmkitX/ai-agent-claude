@@ -1,0 +1,86 @@
+# Template for the llama-swap config. Render it with:
+#   python scripts/render_swap_config.py --profile <name>
+# which writes runtime/llama-swap.yaml.
+#
+# - `llama_swap` is copied unchanged to the top of the generated config.
+# - `roles` give the llama-server arguments per model role. {placeholders} come from the
+#   profile (ctx, threads, ngl) and from the renderer (model, port). ${PORT} is llama-swap's
+#   own macro. A profile can append extra arguments per model with `extra_args`.
+# - Model IDs are the same in every profile, so client configs never change.
+#
+# Flags checked against llama.cpp b12930 / llama-swap v278.
+
+listen: 127.0.0.1:8080
+
+llama_swap:
+  healthCheckTimeout: 300
+  logLevel: info
+  logToStdout: proxy
+  startPort: 10001
+  sendLoadingState: false
+
+# Arguments shared by every model.
+#   --no-webui  the built-in chat app isn't needed
+#   -np 1       one slot: one request at a time per model
+#   -cram       host-RAM prompt cache, which defaults to 8 GB: keep it small
+common_args: >-
+  --host 127.0.0.1 --port ${PORT} -m {model} --no-webui -np 1
+
+# Added for models fully offloaded to the GPU (ngl >= full_offload_ngl). With mmap the model
+# file stays in the process working set after it is copied to VRAM (~3.3 GB RAM for the 4B
+# on Windows); `-lm none` reads it once and frees it (~1 GB). CPU models keep mmap (PLAN §3.2).
+full_offload_ngl: 99
+full_offload_args: -lm none
+
+# Qwen3.5's chat template thinks by default. Clients like Continue don't send
+# chat_template_kwargs, so agent models default to thinking off; a request can still pass
+# {"chat_template_kwargs": {"enable_thinking": true}} (the orchestrator will, for planning).
+# Set through the environment so no JSON has to be quoted inside `cmd`.
+x-no-thinking: &no_thinking
+  - 'LLAMA_ARG_CHAT_TEMPLATE_KWARGS={"enable_thinking":false}'
+
+roles:
+  # Always loaded (persistent group). Base model, used through /infill and /completion.
+  fim:
+    id: fim
+    args: >-
+      -c {ctx} -t {threads} -ngl {ngl} -b 512 -ub 512
+      --cache-reuse 256 -cram 256
+
+  # Swapped in on demand. Qwen3.5 is hybrid: most layers keep a recurrent state, so prompt
+  # reuse works through context checkpoints (-ctxcp), not KV shifting. Each checkpoint costs
+  # RAM, hence the small count.
+  agent:
+    id: agent
+    env: *no_thinking
+    args: >-
+      -c {ctx} -t {threads} -ngl {ngl} -b 512 -ub 256
+      -fa on -ctk q8_0 -ctv q8_0 --cache-reuse 256 -cram 512 -ctxcp 4 --jinja
+
+  agent_fallback:
+    id: agent-fallback
+    env: *no_thinking
+    args: >-
+      -c {ctx} -t {threads} -ngl {ngl} -b 512 -ub 256
+      -fa on -ctk q8_0 -ctv q8_0 --cache-reuse 256 -cram 512 -ctxcp 4 --jinja
+
+  router:
+    id: router
+    env: *no_thinking
+    args: >-
+      -c {ctx} -t {threads} -ngl {ngl} -b 512 -ub 256
+      -fa on -ctk q8_0 -ctv q8_0 -cram 128 -ctxcp 2 --jinja
+
+# FIM stays loaded while agent models swap among themselves.
+groups:
+  fim:
+    persistent: true
+    swap: false
+    exclusive: false
+    roles: [fim]
+  agents:
+    swap: true
+    exclusive: false
+    roles: [agent, agent_fallback, router]
+
+preload: [fim]

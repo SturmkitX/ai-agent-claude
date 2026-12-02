@@ -1,0 +1,15 @@
+README.md
+pyproject.toml
+scripts/__init__.py
+scripts/agentctl.py
+scripts/bench_hw.py
+scripts/common.py
+scripts/detect_hw.py
+scripts/fetch_llamacpp.py
+scripts/fetch_models.py
+smallagent.egg-info/PKG-INFO
+smallagent.egg-info/SOURCES.txt
+smallagent.egg-info/dependency_links.txt
+smallagent.egg-info/requires.txt
+smallagent.egg-info/top_level.txt
+tests/test_m0.py

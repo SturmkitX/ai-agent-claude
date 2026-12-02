@@ -1,0 +1,37 @@
+# 4 GB VRAM (Maxwell/Pascal) + 4-8 GB RAM. Est. peak VRAM ~3.4 GB, RAM ~2 GB.
+name: gpu-4g
+description: 4 GB NVIDIA GPU (agent) + CPU (FIM)
+budget: { ram_gb: 2.0, vram_gb: 3.4 }
+
+# CUDA must be 12.x: CUDA 13 dropped Maxwell/Pascal/Volta. Use `vulkan` here if
+# CUDA 12 cannot be set up.
+llama_server_bin:
+  cpu: runtime/llama.cpp/cpu/llama-server
+  cuda12: runtime/llama.cpp/cuda12/llama-server
+  vulkan: runtime/llama.cpp/vulkan/llama-server
+
+threads: { agent: 2, fim: 2 }
+
+code_context_tokens: 3000
+
+models:
+  # FIM runs on the GPU next to the agent (0.5B Q8_0: ~620 MiB VRAM). PLAN §3 put a 1.5B FIM
+  # on the CPU, but M1 measured that on a 4-core laptop CPU: ~35 t/s prompt processing, so
+  # 5-19 s per completion. The 0.5B on CUDA answers in ~0.6 s (bench/results/m1.md).
+  fim:
+    repo: ggml-org/Qwen2.5-Coder-0.5B-Q8_0-GGUF
+    file: qwen2.5-coder-0.5b-q8_0.gguf
+    size: 531068128
+    sha256: d0f8cd6c49bab52a0abdbe47948518b1f4d9b1a8a2a6825099cea31cea10ac56
+    backend: cuda12
+    ngl: 99
+    ctx: 4096
+
+  agent:
+    repo: unsloth/Qwen3.5-4B-GGUF
+    file: Qwen3.5-4B-UD-Q4_K_XL.gguf
+    size: 2912109728
+    sha256: b252c5610a42ca82d20fe2a12813e9d069eed89292907e26c783eeb0bc961bc7
+    backend: cuda12
+    ngl: 99
+    ctx: 8192

@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# downloaded binaries and model weights (large, fetched by scripts/)
+runtime/
+models/
+*.partial
+.pytest_tmp/

@@ -1,0 +1,157 @@
+"""Render the llama-swap config for a profile.
+
+    python scripts/render_swap_config.py --profile gpu-4g            # -> runtime/llama-swap.yaml
+    python scripts/render_swap_config.py --profile cpu-8g --stdout
+    python scripts/render_swap_config.py --profile cpu-4g --include-optional
+
+Reads configs/llama-swap.template.yaml and profiles/<name>.yaml. Optional models are left out
+unless --include-optional is given or the model file is already downloaded.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scripts.common import (IS_WINDOWS, ROOT, RUNTIME_DIR, cuda12_toolkit_bin,  # noqa: E402
+                            load_profile, model_path, profile_server_bin)
+
+TEMPLATE = ROOT / "configs" / "llama-swap.template.yaml"
+OUTPUT = RUNTIME_DIR / "llama-swap.yaml"
+
+
+def load_template() -> dict[str, Any]:
+    with TEMPLATE.open(encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def quote(path: Path) -> str:
+    """Quote a path for llama-swap's command-line parser (paths may contain spaces)."""
+    return '"' + str(path).replace("\\", "/") + '"'
+
+
+def fill(text: str, values: dict[str, Any]) -> str:
+    """Replace {name} placeholders, leaving llama-swap's own ${MACROS} alone."""
+    def sub(m: re.Match) -> str:
+        if m.group(1) not in values:
+            raise SystemExit(f"template placeholder {{{m.group(1)}}} has no value")
+        return str(values[m.group(1)])
+    return re.sub(r"(?<!\$)\{(\w+)\}", sub, text)
+
+
+def resolve_threads(value: Any, physical_cores: int) -> int:
+    if value == "physical":
+        return physical_cores
+    return int(value)
+
+
+def cuda_env(server_bin: Path) -> list[str]:
+    """PATH entry for the CUDA 12 runtime DLLs when the build doesn't bundle them and
+    they aren't already on PATH (Windows only)."""
+    if not IS_WINDOWS or (server_bin.parent / "cudart64_12.dll").is_file():
+        return []
+    toolkit = cuda12_toolkit_bin()
+    if toolkit is None:
+        return []
+    on_path = any(Path(p).resolve() == toolkit.resolve()
+                  for p in os.environ.get("PATH", "").split(os.pathsep) if p)
+    return [] if on_path else [f"PATH={toolkit}{os.pathsep}${{env.PATH}}"]
+
+
+def render(profile_name: str, include_optional: bool = False,
+           physical_cores: int | None = None) -> dict[str, Any]:
+    tpl = load_template()
+    profile = load_profile(profile_name)
+    if physical_cores is None:
+        from scripts.detect_hw import probe_cpu
+        physical_cores = probe_cpu()[1]
+    threads = profile.get("threads", {})
+
+    models: dict[str, Any] = {}
+    role_to_id: dict[str, str] = {}
+    for role, m in profile["models"].items():
+        if role not in tpl["roles"]:
+            raise SystemExit(f"profile {profile_name}: no template role for {role!r}")
+        if m.get("optional") and not include_optional and not model_path(m).is_file():
+            continue
+        r = tpl["roles"][role]
+        thread_key = "fim" if role == "fim" else "agent"
+        values = {
+            "model": quote(model_path(m)),
+            "ctx": m.get("ctx", 4096),
+            "ngl": m.get("ngl", 0),
+            "threads": resolve_threads(m.get("threads", threads.get(thread_key, 2)), physical_cores),
+        }
+        server_bin = profile_server_bin(profile, m["backend"])
+        parts = [tpl["common_args"], r["args"]]
+        if values["ngl"] >= tpl.get("full_offload_ngl", 99):
+            parts.append(tpl.get("full_offload_args", ""))
+        parts.append(m.get("extra_args", ""))
+        args = " ".join(p for p in parts if p).strip()
+        cmd = f"{quote(server_bin)} {fill(args, values)}"
+        entry: dict[str, Any] = {
+            "name": f"{role}: {m['file']} ({m['backend']})",
+            "cmd": cmd,
+            "ttl": r.get("ttl", 0),
+        }
+        env = list(r.get("env", []))
+        if m["backend"] == "cuda12":
+            env += cuda_env(server_bin)
+        if env:
+            entry["env"] = env
+        models[r["id"]] = entry
+        role_to_id[role] = r["id"]
+
+    groups = {}
+    for gname, g in tpl.get("groups", {}).items():
+        members = [role_to_id[r] for r in g["roles"] if r in role_to_id]
+        if members:
+            groups[gname] = {k: v for k, v in g.items() if k != "roles"} | {"members": members}
+
+    config: dict[str, Any] = dict(tpl.get("llama_swap", {}))
+    config["models"] = models
+    config["routing"] = {"router": {"use": "group", "settings": {"groups": groups}}}
+    preload = [role_to_id[r] for r in tpl.get("preload", []) if r in role_to_id]
+    if preload:
+        config["hooks"] = {"on_startup": {"preload": preload}}
+    return config
+
+
+def write(config: dict[str, Any], profile_name: str, path: Path = OUTPUT) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = (f"# Generated by scripts/render_swap_config.py --profile {profile_name}\n"
+              f"# Do not edit: change configs/llama-swap.template.yaml or profiles/{profile_name}.yaml.\n")
+    path.write_text(header + yaml.safe_dump(config, sort_keys=False, width=200), encoding="utf-8")
+    return path
+
+
+def listen_address() -> str:
+    return load_template().get("listen", "127.0.0.1:8080")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--profile", required=True)
+    ap.add_argument("--include-optional", action="store_true")
+    ap.add_argument("--stdout", action="store_true", help="print instead of writing the file")
+    ap.add_argument("--output", type=Path, default=OUTPUT)
+    args = ap.parse_args(argv)
+    config = render(args.profile, args.include_optional)
+    if args.stdout:
+        print(yaml.safe_dump(config, sort_keys=False, width=200))
+    else:
+        print(f"wrote {write(config, args.profile, args.output)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

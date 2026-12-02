@@ -1,0 +1,51 @@
+# 8 GB usable RAM, no GPU. Est. peak RAM ~5.5 GB.
+name: cpu-8g
+description: 8 GB usable RAM, CPU only
+budget: { ram_gb: 5.5, vram_gb: 0 }
+
+llama_server_bin:
+  cpu: runtime/llama.cpp/cpu/llama-server
+
+threads: { agent: physical, fim: 2 }
+
+code_context_tokens: 3000
+
+models:
+  fim:
+    repo: ggml-org/Qwen2.5-Coder-1.5B-Q8_0-GGUF
+    file: qwen2.5-coder-1.5b-q8_0.gguf
+    size: 1646573056
+    sha256: 29871c94d15727a6e243f79a37113d4ae625a6215b5e800bf41a23af2da32832
+    backend: cpu
+    ngl: 0
+    ctx: 4096
+
+  agent:
+    repo: unsloth/Qwen3.5-4B-GGUF
+    file: Qwen3.5-4B-Q5_K_M.gguf
+    size: 3143656608
+    sha256: 8814232b85594dcd46c50e5b8b29324a7efe9e746edbe8a3d1df3d3fce7aad39
+    backend: cpu
+    ngl: 0
+    ctx: 12288
+
+  agent_fallback:
+    optional: true
+    repo: unsloth/Qwen3.5-2B-GGUF
+    file: Qwen3.5-2B-Q6_K.gguf
+    size: 1574961408
+    sha256: fc90339420b4298887aafb307a4291c55440b730133bbffe6ba9630503dcb548
+    backend: cpu
+    ngl: 0
+    ctx: 8192
+
+  # Router/summarizer, off by default; kept only if M6 shows it helps.
+  router:
+    optional: true
+    repo: unsloth/Qwen3.5-0.8B-GGUF
+    file: Qwen3.5-0.8B-Q8_0.gguf
+    size: 811843840
+    sha256: 0ad885ffd4bb022fc4f0d33a3308fa108ef8613159d3b3a67e23abca056b7a6c
+    backend: cpu
+    ngl: 0
+    ctx: 4096

@@ -1,0 +1,43 @@
+# 4 GB usable RAM, no GPU. Est. peak RAM ~3.6 GB.
+name: cpu-4g
+description: 4 GB usable RAM, CPU only
+budget: { ram_gb: 3.6, vram_gb: 0 }
+
+# Binaries per backend, relative to the server/ root (".exe" is added on Windows).
+llama_server_bin:
+  cpu: runtime/llama.cpp/cpu/llama-server
+
+# "physical" = number of physical cores, resolved at run time.
+threads: { agent: physical, fim: 2 }
+
+code_context_tokens: 3000
+
+models:
+  fim:
+    repo: ggml-org/Qwen2.5-Coder-0.5B-Q8_0-GGUF   # base model, never instruct, for FIM
+    file: qwen2.5-coder-0.5b-q8_0.gguf
+    size: 531068128
+    sha256: d0f8cd6c49bab52a0abdbe47948518b1f4d9b1a8a2a6825099cea31cea10ac56
+    backend: cpu
+    ngl: 0
+    ctx: 4096
+
+  agent:
+    repo: unsloth/Qwen3.5-4B-GGUF
+    file: Qwen3.5-4B-IQ4_XS.gguf
+    size: 2477053088
+    sha256: 658a9e7e406deb06d0179755e3c14f6a82915a4be4962a2f92a64d948d2e572f
+    backend: cpu
+    ngl: 0
+    ctx: 8192
+
+  # Low-RAM fallback agent for weak CPUs (compared against the 4B in M6).
+  agent_fallback:
+    optional: true
+    repo: unsloth/Qwen3.5-2B-GGUF
+    file: Qwen3.5-2B-Q6_K.gguf
+    size: 1574961408
+    sha256: fc90339420b4298887aafb307a4291c55440b730133bbffe6ba9630503dcb548
+    backend: cpu
+    ngl: 0
+    ctx: 8192

@@ -1,0 +1,53 @@
+# Continue config for smallagent (M1: chat goes straight to the agent model through llama-swap).
+# Copy to %USERPROFILE%\.continue\config.yaml (Windows) or ~/.continue/config.yaml.
+# Needs the stack running: `scripts/agentctl up --profile <name> --detach`.
+#
+# Model IDs ("agent", "fim") are the same in every profile, so this file never changes when
+# you switch profiles. From M2 on, chat models will point at the orchestrator (:8700).
+name: smallagent
+version: 0.1.0
+schema: v1
+
+models:
+  # Chat and edit: Qwen3.5-4B, thinking off by default (set server-side by llama-swap).
+  - name: Qwen3.5 4B (local)
+    provider: openai
+    model: agent
+    apiBase: http://127.0.0.1:8080/v1
+    apiKey: none
+    roles: [chat, edit, apply]
+    defaultCompletionOptions:
+      contextLength: 8192
+      maxTokens: 1024
+      # Starting point from Qwen's non-thinking settings; tune on the M6 bench.
+      temperature: 0.7
+      topP: 0.8
+      topK: 20
+    requestOptions:
+      timeout: 600   # CPU/old-GPU prompt processing is slow on long contexts
+
+  # Autocomplete: Qwen2.5-Coder base model through llama-swap's /upstream/fim/ route.
+  # The llama.cpp provider POSTs to <apiBase>completion and builds the FIM prompt itself, so the
+  # Qwen FIM template is set explicitly (the model name "fim" doesn't identify it). Keep the
+  # trailing slash on apiBase.
+  - name: Qwen2.5-Coder FIM (local)
+    provider: llama.cpp
+    model: fim
+    apiBase: http://127.0.0.1:8080/upstream/fim/
+    roles: [autocomplete]
+    promptTemplates:
+      autocomplete: "<|fim_prefix|>{{{prefix}}}<|fim_suffix|>{{{suffix}}}<|fim_middle|>"
+    defaultCompletionOptions:
+      maxTokens: 32
+      temperature: 0.1
+      stop: ["<|endoftext|>", "<|fim_prefix|>", "<|fim_suffix|>", "<|fim_middle|>",
+             "<|fim_pad|>", "<|repo_name|>", "<|file_sep|>", "<|im_start|>", "<|im_end|>"]
+    autocompleteOptions:
+      debounceDelay: 200      # ms after the last keystroke
+      maxPromptTokens: 768    # prompt tokens cost the most on small hardware
+      modelTimeout: 3000      # ms; CPU profiles are slower than gpu-4g
+      onlyMyCode: true
+      useCache: true
+
+# No model has the `embed` role: the orchestrator will do retrieval (PLAN §6). Also turn off
+# codebase indexing in Continue's settings page if your version offers the switch.

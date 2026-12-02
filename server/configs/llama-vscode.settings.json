@@ -1,0 +1,20 @@
+{
+  "// smallagent": "Merge into VS Code settings.json to use llama.vscode for autocomplete only. Disable Continue's autocomplete while comparing the two.",
+
+  "llama-vscode.endpoint": "http://127.0.0.1:8080/upstream/fim",
+  "llama-vscode.enabled": true,
+  "llama-vscode.auto": true,
+  "llama-vscode.n_predict": 32,
+  "llama-vscode.t_max_predict_ms": 500,
+  "llama-vscode.n_prefix": 64,
+  "llama-vscode.n_suffix": 16,
+  "llama-vscode.ring_n_chunks": 16,
+  "llama-vscode.ring_chunk_size": 64,
+
+  "llama-vscode.launch_completion": "",
+  "llama-vscode.launch_chat": "",
+  "llama-vscode.launch_embeddings": "",
+  "llama-vscode.launch_tools": "",
+  "llama-vscode.env_start_last_used": false,
+  "llama-vscode.ask_install_llamacpp": false
+}
