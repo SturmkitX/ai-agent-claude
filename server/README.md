@@ -3,8 +3,9 @@
 A local coding agent for VS Code built on small models. The full design is in
 [../architecture/PLAN.md](../architecture/PLAN.md). This folder is the project root.
 
-Status: **M1 (existing tools: llama-swap + Continue)**. Results: [bench/results/hw.md](bench/results/hw.md)
-(M0) and [bench/results/m1.md](bench/results/m1.md) (M1).
+Status: **M2 (orchestrator skeleton)**. Results: [bench/results/hw.md](bench/results/hw.md) (M0),
+[bench/results/m1.md](bench/results/m1.md) (M1), [bench/results/m2.md](bench/results/m2.md) (M2).
+For a new working session, start with [../HANDOFF.md](../HANDOFF.md).
 
 ## Setup
 
@@ -96,6 +97,31 @@ One endpoint, `http://127.0.0.1:8080`, with the same model IDs in every profile:
    acceptable suggestions. The PLAN target is < 500 ms median on `gpu-4g` and < 1 s on CPU
    profiles.
 
+## M2: the orchestrator
+
+`agentctl up` now also starts the orchestrator on `http://127.0.0.1:8700`. Use `--no-orchestrator`
+to skip it, or `agentctl serve` to run only the orchestrator in the foreground. It is an
+OpenAI-compatible endpoint with three virtual models:
+
+| Model | What it does now (M2) |
+|---|---|
+| `smart` | Triage: rules first, then, if unsure, one schema-constrained call to an already-loaded model. A `quick` route answers directly. A `smart` route says the planner arrives in M4, then answers directly. |
+| `quick` | One call to the agent: our short system prompt plus the conversation, fitted to the context window. Thinking is off. |
+| `plan` | Placeholder until M4; answers directly. |
+
+- Progress is streamed as chat text, as lines starting with `> ⏵ `: the route at the start, and
+  token counts and speeds at the end. Those lines are stripped from history before any model
+  sees them. Set `SMALLAGENT_PROGRESS=0` to hide them.
+- To force a route, start the message with `!quick` or `!smart`.
+- Client system prompts, tool definitions and tool messages are dropped: the orchestrator uses its
+  own prompts (`orchestrator/prompts/`, under 300 tokens).
+- Settings come from `SMALLAGENT_*` environment variables (see `orchestrator/config.py`). The
+  context size is read from the active profile.
+- Logs: `runtime/logs/orchestrator.log`.
+- Continue: [configs/continue.config.yaml](configs/continue.config.yaml) now lists
+  `smallagent smart / quick / plan` for chat. Edit/apply stay on the direct agent model, because
+  Continue writes those responses into files and progress lines must not end up in your code.
+
 ## Layout
 
 ```
@@ -103,6 +129,8 @@ profiles/      hardware profiles: models (repo, file, size, sha256), backends, t
 configs/       llama-swap template, Continue config, llama.vscode settings
 scripts/       agentctl, detect_hw, fetch_llamacpp, fetch_llamaswap, fetch_models, bench_hw,
                render_swap_config, stack, common
+orchestrator/  server (API + streaming), pipeline, triage, llm (llama-swap client), messages,
+               config; prompts/ and grammars/
 bench/results/ benchmark output
 runtime/       downloaded llama.cpp builds (git-ignored)
 models/        downloaded GGUF files (git-ignored)

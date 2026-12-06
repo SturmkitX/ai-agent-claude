@@ -1,7 +1,8 @@
-"""Start, stop and inspect the llama-swap stack.
+"""Start, stop and inspect the stack: llama-swap (:8080) and the orchestrator (:8700).
 
     agentctl up --profile gpu-4g            # foreground; Ctrl+C stops everything
-    agentctl up --profile gpu-4g --detach   # background; logs in runtime/logs/llama-swap.log
+    agentctl up --profile gpu-4g --detach   # background; logs in runtime/logs/
+    agentctl up --profile gpu-4g --no-orchestrator
     agentctl status
     agentctl down
 """
@@ -23,12 +24,16 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts import render_swap_config  # noqa: E402
-from scripts.common import (IS_WINDOWS, RUNTIME_DIR, load_profile, model_path,  # noqa: E402
+from scripts.common import (IS_WINDOWS, ROOT, RUNTIME_DIR, load_profile, model_path,  # noqa: E402
                             profile_server_bin)
 from scripts.fetch_llamaswap import swap_binary  # noqa: E402
 
 PID_FILE = RUNTIME_DIR / "llama-swap.pid"
 LOG_FILE = RUNTIME_DIR / "logs" / "llama-swap.log"
+ORCH_PID_FILE = RUNTIME_DIR / "orchestrator.pid"
+ORCH_LOG = RUNTIME_DIR / "logs" / "orchestrator.out.log"
+ORCH_HOST, ORCH_PORT = "127.0.0.1", 8700
+ORCH_URL = f"http://{ORCH_HOST}:{ORCH_PORT}"
 
 
 def base_url() -> str:
@@ -53,14 +58,14 @@ def check_ready(profile_name: str, include_optional: bool) -> list[str]:
     return problems
 
 
-def read_pid() -> dict | None:
-    if not PID_FILE.is_file():
+def read_pid(pid_file: Path = PID_FILE) -> dict | None:
+    if not pid_file.is_file():
         return None
     try:
-        info = json.loads(PID_FILE.read_text())
+        info = json.loads(pid_file.read_text())
     except json.JSONDecodeError:
         return None
-    return info if pid_alive(info["pid"]) else None
+    return info if info.get("pid") and pid_alive(info["pid"]) else None
 
 
 def pid_alive(pid: int) -> bool:
@@ -97,6 +102,39 @@ def wait_healthy(timeout_s: float, preload: list[str]) -> bool:
     return False
 
 
+def orchestrator_cmd() -> list[str]:
+    return [sys.executable, "-m", "orchestrator.server", "--host", ORCH_HOST, "--port", str(ORCH_PORT)]
+
+
+def orchestrator_env(profile: str) -> dict[str, str]:
+    return {**os.environ, "SMALLAGENT_PROFILE": profile,
+            "SMALLAGENT_SWAP_URL": base_url(), "PYTHONUNBUFFERED": "1"}
+
+
+def start_detached(cmd: list[str], log_path: Path, **kw) -> subprocess.Popen:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log = log_path.open("ab")
+    kwargs: dict = {"stdout": log, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL, **kw}
+    if IS_WINDOWS:
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+    else:
+        kwargs["start_new_session"] = True
+    return subprocess.Popen(cmd, **kwargs)
+
+
+def wait_orchestrator(timeout_s: float) -> bool:
+    import httpx
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            if httpx.get(f"{ORCH_URL}/health", timeout=2).status_code == 200:
+                return True
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.5)
+    return False
+
+
 def cmd_up(args) -> int:
     if (info := read_pid()) is not None:
         print(f"llama-swap is already running (pid {info['pid']}, profile {info['profile']}). "
@@ -110,52 +148,66 @@ def cmd_up(args) -> int:
     path = render_swap_config.write(config, args.profile)
     preload = config.get("hooks", {}).get("on_startup", {}).get("preload", [])
     cmd = [str(swap_binary()), "-config", str(path), "-listen", render_swap_config.listen_address()]
-    print(f"profile {args.profile}: models {', '.join(config['models'])}; listening on {base_url()}")
+    print(f"profile {args.profile}: models {', '.join(config['models'])}; llama-swap on {base_url()}")
+    # Written first: the orchestrator reads the active profile from it.
+    PID_FILE.write_text(json.dumps({"pid": None, "profile": args.profile}))
 
     if not args.detach:
+        orch = None
+        if not args.no_orchestrator:
+            orch = subprocess.Popen(orchestrator_cmd(), cwd=ROOT, env=orchestrator_env(args.profile))
+            print(f"orchestrator on {ORCH_URL}")
         try:
             return subprocess.call(cmd)
         except KeyboardInterrupt:
             return 0
+        finally:
+            if orch is not None:
+                orch.terminate()
+            PID_FILE.unlink(missing_ok=True)
 
-    LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    log = LOG_FILE.open("ab")
-    kwargs: dict = {"stdout": log, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL}
-    if IS_WINDOWS:
-        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
-    else:
-        kwargs["start_new_session"] = True
-    proc = subprocess.Popen(cmd, **kwargs)
+    proc = start_detached(cmd, LOG_FILE)
     PID_FILE.write_text(json.dumps({"pid": proc.pid, "profile": args.profile}))
     print(f"started llama-swap (pid {proc.pid}), log: {LOG_FILE}")
+    ok = True
+    if not args.no_orchestrator:
+        orch = start_detached(orchestrator_cmd(), ORCH_LOG, cwd=ROOT, env=orchestrator_env(args.profile))
+        ORCH_PID_FILE.write_text(json.dumps({"pid": orch.pid, "profile": args.profile}))
+        print(f"started orchestrator (pid {orch.pid}) on {ORCH_URL}, log: {ORCH_LOG}")
+        if not wait_orchestrator(30):
+            print(f"orchestrator not answering after 30 s; see {ORCH_LOG}")
+            ok = False
     if wait_healthy(args.wait, preload):
         print("ready" + (f" (preloaded: {', '.join(preload)})" if preload else ""))
-        return 0
-    print(f"not ready after {args.wait} s; see {LOG_FILE}")
+        return 0 if ok else 1
+    print(f"llama-swap not ready after {args.wait} s; see {LOG_FILE}")
     return 1
 
 
-def cmd_down(_args) -> int:
-    info = read_pid()
-    if info is None:
-        print("llama-swap is not running.")
-        PID_FILE.unlink(missing_ok=True)
-        return 0
-    pid = info["pid"]
+def stop_pid(pid: int) -> None:
     if IS_WINDOWS:
-        # /T also stops the llama-server children.
+        # /T also stops children (llama-swap's llama-server processes).
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
-    else:
-        try:
-            os.killpg(pid, signal.SIGTERM)
-        except OSError:
-            pass
-        for _ in range(20):
-            if not pid_alive(pid):
-                break
-            time.sleep(0.5)
-    PID_FILE.unlink(missing_ok=True)
-    print(f"stopped llama-swap (pid {pid})")
+        return
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except OSError:
+        pass
+    for _ in range(20):
+        if not pid_alive(pid):
+            break
+        time.sleep(0.5)
+
+
+def cmd_down(_args) -> int:
+    for name, pid_file in (("orchestrator", ORCH_PID_FILE), ("llama-swap", PID_FILE)):
+        info = read_pid(pid_file)
+        if info is None:
+            print(f"{name} is not running.")
+        else:
+            stop_pid(info["pid"])
+            print(f"stopped {name} (pid {info['pid']})")
+        pid_file.unlink(missing_ok=True)
     return 0
 
 
@@ -208,7 +260,36 @@ def cmd_status(_args) -> int:
     vram = gpu_memory_used_mb()
     if vram is not None:
         print(f"  GPU memory in use (all processes): {vram} MB")
+
+    orch = read_pid(ORCH_PID_FILE)
+    try:
+        import httpx
+        ok = httpx.get(f"{ORCH_URL}/health", timeout=3).status_code == 200
+    except Exception:
+        ok = False
+    line = f"orchestrator: {ORCH_URL} {'up' if ok else 'not reachable'}"
+    if orch:
+        mb = pid_memory_mb(orch["pid"])
+        line += f" (pid {orch['pid']}" + (f", {mb:.0f} MB resident)" if mb is not None else ")")
+    print(line)
     return 0
+
+
+def pid_memory_mb(pid: int) -> float | None:
+    """Resident memory (working set / RSS) of a process and its direct children, in MB.
+    Children matter on Windows: a venv's python.exe is a launcher that runs the real
+    interpreter as a child process."""
+    if IS_WINDOWS:
+        script = (f"Get-CimInstance Win32_Process | Where-Object {{ $_.ProcessId -eq {pid} "
+                  f"-or $_.ParentProcessId -eq {pid} }} | Measure-Object WorkingSetSize -Sum "
+                  "| ForEach-Object { $_.Sum }")
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", script],
+                             capture_output=True, text=True, timeout=30).stdout.strip()
+        return int(out) / 1024 ** 2 if out.isdigit() and int(out) else None
+    text = subprocess.run(["ps", "-o", "rss=", "--pid", str(pid), "--ppid", str(pid)],
+                          capture_output=True, text=True).stdout
+    vals = [int(v) for v in text.split() if v.isdigit()]
+    return sum(vals) / 1024 if vals else None
 
 
 def main(argv: list[str] | None = None, command: str | None = None) -> int:
@@ -217,6 +298,8 @@ def main(argv: list[str] | None = None, command: str | None = None) -> int:
         ap.add_argument("--profile", required=True)
         ap.add_argument("--detach", "-d", action="store_true")
         ap.add_argument("--include-optional", action="store_true")
+        ap.add_argument("--no-orchestrator", action="store_true",
+                        help="start only llama-swap (clients talk to the models directly)")
         ap.add_argument("--wait", type=float, default=180, help="seconds to wait for readiness (--detach)")
     args = ap.parse_args(argv)
     return {"up": cmd_up, "down": cmd_down, "status": cmd_status}[command](args)

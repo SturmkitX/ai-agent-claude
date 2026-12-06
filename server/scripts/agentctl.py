@@ -6,9 +6,10 @@
     agentctl bench-hw                       llama-bench -> bench/results/hw.md
     agentctl fetch-swap                     download llama-swap
     agentctl render --profile gpu-4g        write runtime/llama-swap.yaml
-    agentctl up --profile gpu-4g [--detach] start llama-swap (FIM preloaded)
-    agentctl status                         loaded models, RAM / VRAM in use
-    agentctl down                           stop llama-swap and its models
+    agentctl up --profile gpu-4g [--detach] start llama-swap (FIM preloaded) + orchestrator
+    agentctl status                         loaded models, RAM / VRAM, orchestrator
+    agentctl down                           stop everything
+    agentctl serve                          run only the orchestrator, in the foreground
 
 Later milestones add: undo.
 """
@@ -34,6 +35,7 @@ COMMANDS = {
     "up": lambda a: stack.main(a, "up"),
     "down": lambda a: stack.main(a, "down"),
     "status": lambda a: stack.main(a, "status"),
+    "serve": lambda a: __import__("orchestrator.server", fromlist=["main"]).main(a),
 }
 
 

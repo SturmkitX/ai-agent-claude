@@ -1,21 +1,22 @@
-# Continue config for smallagent (M1: chat goes straight to the agent model through llama-swap).
+# Continue config for smallagent.
 # Copy to %USERPROFILE%\.continue\config.yaml (Windows) or ~/.continue/config.yaml.
-# Needs the stack running: `scripts/agentctl up --profile <name> --detach`.
+# Needs the stack running: `scripts/agentctl up --profile <name> --detach`, which starts
+# llama-swap (:8080) and the orchestrator (:8700).
 #
-# Model IDs ("agent", "fim") are the same in every profile, so this file never changes when
-# you switch profiles. From M2 on, chat models will point at the orchestrator (:8700).
+# Model IDs are the same in every profile, so this file never changes when you switch profiles.
 name: smallagent
-version: 0.1.0
+version: 0.2.0
 schema: v1
 
 models:
-  # Chat and edit: Qwen3.5-4B, thinking off by default (set server-side by llama-swap).
-  - name: Qwen3.5 4B (local)
+  # --- Chat through the orchestrator (:8700). It streams progress lines ("> ⏵ ...") into the
+  # chat. They are stripped from the history it sends to the model on later turns.
+  - name: smallagent smart
     provider: openai
-    model: agent
-    apiBase: http://127.0.0.1:8080/v1
+    model: smart          # triage decides; the plan -> subtasks -> verify pipeline arrives in M4
+    apiBase: http://127.0.0.1:8700/v1
     apiKey: none
-    roles: [chat, edit, apply]
+    roles: [chat]
     defaultCompletionOptions:
       contextLength: 8192
       maxTokens: 1024
@@ -24,9 +25,56 @@ models:
       topP: 0.8
       topK: 20
     requestOptions:
-      timeout: 600   # CPU/old-GPU prompt processing is slow on long contexts
+      timeout: 900        # prompt processing is slow on CPU / old GPUs
 
-  # Autocomplete: Qwen2.5-Coder base model through llama-swap's /upstream/fim/ route.
+  - name: smallagent quick
+    provider: openai
+    model: quick          # always one direct call to the agent model
+    apiBase: http://127.0.0.1:8700/v1
+    apiKey: none
+    roles: [chat]
+    defaultCompletionOptions:
+      contextLength: 8192
+      maxTokens: 1024
+      temperature: 0.7
+      topP: 0.8
+      topK: 20
+    requestOptions:
+      timeout: 900
+
+  - name: smallagent plan
+    provider: openai
+    model: plan           # returns a plan to review (M4); answers directly until then
+    apiBase: http://127.0.0.1:8700/v1
+    apiKey: none
+    roles: [chat]
+    defaultCompletionOptions:
+      contextLength: 8192
+      maxTokens: 1024
+      temperature: 0.7
+      topP: 0.8
+      topK: 20
+    requestOptions:
+      timeout: 900
+
+  # --- Edit / apply go straight to the agent model through llama-swap (:8080). Continue writes
+  # these responses into your files, so they must not contain the orchestrator's progress lines.
+  - name: Qwen3.5 4B (direct)
+    provider: openai
+    model: agent
+    apiBase: http://127.0.0.1:8080/v1
+    apiKey: none
+    roles: [edit, apply]
+    defaultCompletionOptions:
+      contextLength: 8192
+      maxTokens: 1024
+      temperature: 0.7
+      topP: 0.8
+      topK: 20
+    requestOptions:
+      timeout: 900
+
+  # --- Autocomplete: Qwen2.5-Coder base model through llama-swap's /upstream/fim/ route.
   # The llama.cpp provider POSTs to <apiBase>completion and builds the FIM prompt itself, so the
   # Qwen FIM template is set explicitly (the model name "fim" doesn't identify it). Keep the
   # trailing slash on apiBase.
@@ -49,5 +97,5 @@ models:
       onlyMyCode: true
       useCache: true
 
-# No model has the `embed` role: the orchestrator will do retrieval (PLAN §6). Also turn off
-# codebase indexing in Continue's settings page if your version offers the switch.
+# No model has the `embed` role: the orchestrator does retrieval (PLAN §6, from M3). Also turn
+# off codebase indexing in Continue's settings page if your version offers the switch.

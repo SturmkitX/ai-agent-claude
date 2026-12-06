@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "route": { "type": "string", "enum": ["quick", "smart"] }
+  },
+  "required": ["route"],
+  "additionalProperties": false
+}
