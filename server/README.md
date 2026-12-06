@@ -3,8 +3,10 @@
 A local coding agent for VS Code built on small models. The full design is in
 [../architecture/PLAN.md](../architecture/PLAN.md). This folder is the project root.
 
-Status: **M2 (orchestrator skeleton)**. Results: [bench/results/hw.md](bench/results/hw.md) (M0),
-[bench/results/m1.md](bench/results/m1.md) (M1), [bench/results/m2.md](bench/results/m2.md) (M2).
+Status: **M4 (planner, workers, edits in propose mode)**. Results:
+[bench/results/hw.md](bench/results/hw.md) (M0), [bench/results/m1.md](bench/results/m1.md) (M1),
+[bench/results/m2.md](bench/results/m2.md) (M2), [bench/results/m3.md](bench/results/m3.md) (M3),
+[bench/results/m4.md](bench/results/m4.md) (M4).
 For a new working session, start with [../HANDOFF.md](../HANDOFF.md).
 
 ## Setup
@@ -103,11 +105,11 @@ One endpoint, `http://127.0.0.1:8080`, with the same model IDs in every profile:
 to skip it, or `agentctl serve` to run only the orchestrator in the foreground. It is an
 OpenAI-compatible endpoint with three virtual models:
 
-| Model | What it does now (M2) |
+| Model | What it does |
 |---|---|
-| `smart` | Triage: rules first, then, if unsure, one schema-constrained call to an already-loaded model. A `quick` route answers directly. A `smart` route says the planner arrives in M4, then answers directly. |
-| `quick` | One call to the agent: our short system prompt plus the conversation, fitted to the context window. Thinking is off. |
-| `plan` | Placeholder until M4; answers directly. |
+| `smart` | Triage: rules first, then, if unsure, one schema-constrained call to an already-loaded model. A `quick` route answers directly; a `smart` route plans and proposes diffs (M4, below). |
+| `quick` | One call to the agent: our short system prompt, context gathered from the project (M3), and the conversation, fitted to the context window. Thinking is off. |
+| `plan` | Returns the plan for review without running it. Sending the same request to `smart` within an hour reuses that plan. |
 
 - Progress is streamed as chat text, as lines starting with `> ⏵ `: the route at the start, and
   token counts and speeds at the end. Those lines are stripped from history before any model
@@ -122,6 +124,59 @@ OpenAI-compatible endpoint with three virtual models:
   `smallagent smart / quick / plan` for chat. Edit/apply stay on the direct agent model, because
   Continue writes those responses into files and progress lines must not end up in your code.
 
+## M3: the context engine
+
+```sh
+agentctl up --profile gpu-4g --detach --workspace C:/code/myproject   # the project to index
+python bench/context_bench.py                                          # index + query timings
+```
+
+- The orchestrator indexes the workspace into `runtime/index/<name>-<hash>.sqlite` when it
+  starts, then refreshes incrementally (only changed files, at most every 5 s). Without
+  `--workspace` it uses the nearest `.smallagent.yaml` or `.git` above an absolute path that
+  Continue sends in a code block.
+- Skipped: the project's `ignore:` list in `.smallagent.yaml`, the usual folders (`.git`,
+  `node_modules`, `.venv`, `dist`, `build`, caches...), binaries, and files over 512 KB.
+- `quick` answers get up to 1,500 tokens of context (`SMALLAGENT_QUICK_CONTEXT_TOKENS`): the
+  definitions of symbols you name, the files you name (or their skeletons, signatures only),
+  where named symbols are used, and full-text search hits. A progress line shows what was added.
+- Python has tree-sitter symbols and skeletons; other languages get full-text search only.
+
+## M4: planning, subtasks and proposed diffs
+
+A `smart` request that triage routes to the planner:
+
+1. **Plan** (reasoning on, `thinking_budget_tokens` 384, output constrained by
+   `orchestrator/grammars/plan.json`): at most 6 subtasks, each touching at most 2 files.
+   The orchestrator checks the plan (paths exist unless `create`, no dependency cycles) and
+   sends it back once with the problems; a second failure is reported in the chat.
+2. **Subtasks** in dependency order, reasoning off. Each sees only its goal, its target code
+   (whole file if small, else the regions around its symbols), some related code from the
+   ranker, a short diff summary of earlier subtasks, and the user's request as a reference
+   (so exact names and formats survive the planner's paraphrase). Edits are SEARCH/REPLACE blocks
+   constrained by `grammars/edits.gbnf` to the subtask's own files.
+3. **Apply** to an in-memory overlay: exact match, then whitespace-tolerant, then fuzzy (at least
+   90% similar, at one place only; for 1-2 line searches the identifiers must match). A failing
+   edit is retried once with the error and the actual lines. Generation stops early when the
+   model starts restating changes it already made. New imports of names a project module
+   doesn't define are removed if unused (and reported), else sent back to the model.
+4. **Report**: one fenced `diff` per changed file and a short summary. **Nothing is written to
+   disk** (propose mode; `apply` and `undo` are M5).
+
+```sh
+python bench/run.py --baseline     # sanity: every check fails on the untouched fixture
+python bench/run.py                # the M4 tasks against the live stack (~10 min each on gpu-4g)
+python bench/run.py --task rename-symbol
+```
+
+Tasks are in `bench/tasks/m4.yaml`, on the fixture project `bench/tasks/repos/invoicer`, with
+checks in `bench/tasks/checks/`. Results: `bench/results/m4_bench.json`; per-call model output in
+`runtime/logs/bench.log`.
+
+Planner and worker settings (`SMALLAGENT_*`): `PLAN_THINKING` (1/0), `PLAN_THINKING_BUDGET`,
+`PLAN_CONTEXT_TOKENS`, `PLAN_MAX_TOKENS`, `CODE_CONTEXT_TOKENS` (default from the profile),
+`EDIT_MAX_TOKENS`.
+
 ## Layout
 
 ```
@@ -130,8 +185,9 @@ configs/       llama-swap template, Continue config, llama.vscode settings
 scripts/       agentctl, detect_hw, fetch_llamacpp, fetch_llamaswap, fetch_models, bench_hw,
                render_swap_config, stack, common
 orchestrator/  server (API + streaming), pipeline, triage, llm (llama-swap client), messages,
-               config; prompts/ and grammars/
-bench/results/ benchmark output
+               config, project (.smallagent.yaml), planner, worker, edits; prompts/, grammars/
+orchestrator/context/  index_fts, symbols_treesitter, skeleton, ranker, engine
+bench/         run.py (task bench), context_bench.py, fim_latency.py; tasks/; results/
 runtime/       downloaded llama.cpp builds (git-ignored)
 models/        downloaded GGUF files (git-ignored)
 tests/         pytest unit tests

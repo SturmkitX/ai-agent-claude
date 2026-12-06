@@ -112,7 +112,7 @@ def test_smart_ambiguous_asks_loaded_model():
     triage_calls = [r for r in fake.requests if "response_format" in r]
     assert len(triage_calls) == 1 and triage_calls[0]["model"] == "agent"
     assert triage_calls[0]["max_tokens"] <= 16
-    assert "smart (model: classified by agent)" in text and "M4" in text
+    assert "smart (model: classified by agent)" in text and "no workspace is known" in text
 
 
 def test_triage_prefers_loaded_router():

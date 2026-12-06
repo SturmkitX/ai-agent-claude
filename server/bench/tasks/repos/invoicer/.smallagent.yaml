@@ -1,0 +1,5 @@
+languages: [python]
+commands:
+  test: "python -m pytest -q -p no:cacheprovider"
+timeouts_s: { test: 120 }
+mode: propose

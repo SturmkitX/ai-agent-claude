@@ -1,0 +1,13 @@
+# SEARCH/REPLACE edit blocks (PLAN §5.2 step 3). worker.py replaces {paths} with the files the
+# subtask may change, as GBNF string literals separated by " | ", so a block can't name any
+# other file. Plain text, not JSON: small models make escaping mistakes inside JSON strings.
+#
+# A content line may not start with 7 marker characters (<<<<<<<, =======, >>>>>>>), so the
+# markers are always structure. Without this, ">>>>>>> REPLACE" also matched as an ordinary
+# line, a block never had to end, and the model could write prose after its edits (seen live).
+
+root    ::= block+
+block   ::= path "\n<<<<<<< SEARCH\n" lines "=======\n" lines ">>>>>>> REPLACE\n" "\n"?
+path    ::= {paths}
+lines   ::= line*
+line    ::= ( [^<=>\n] [^\n]* | "<"{1,6} ( [^<\n] [^\n]* )? | "="{1,6} ( [^=\n] [^\n]* )? | ">"{1,6} ( [^>\n] [^\n]* )? )? "\n"

@@ -3,6 +3,7 @@
     agentctl up --profile gpu-4g            # foreground; Ctrl+C stops everything
     agentctl up --profile gpu-4g --detach   # background; logs in runtime/logs/
     agentctl up --profile gpu-4g --no-orchestrator
+    agentctl up --profile gpu-4g -d --workspace ~/code/myproject   # the project to index and plan in
     agentctl status
     agentctl down
 """
@@ -106,9 +107,12 @@ def orchestrator_cmd() -> list[str]:
     return [sys.executable, "-m", "orchestrator.server", "--host", ORCH_HOST, "--port", str(ORCH_PORT)]
 
 
-def orchestrator_env(profile: str) -> dict[str, str]:
-    return {**os.environ, "SMALLAGENT_PROFILE": profile,
-            "SMALLAGENT_SWAP_URL": base_url(), "PYTHONUNBUFFERED": "1"}
+def orchestrator_env(profile: str, workspace: str | None = None) -> dict[str, str]:
+    env = {**os.environ, "SMALLAGENT_PROFILE": profile,
+           "SMALLAGENT_SWAP_URL": base_url(), "PYTHONUNBUFFERED": "1"}
+    if workspace:
+        env["SMALLAGENT_WORKSPACE"] = str(Path(workspace).expanduser().resolve())
+    return env
 
 
 def start_detached(cmd: list[str], log_path: Path, **kw) -> subprocess.Popen:
@@ -141,6 +145,8 @@ def cmd_up(args) -> int:
               "Run `agentctl down` first.")
         return 1
     problems = check_ready(args.profile, args.include_optional)
+    if args.workspace and not Path(args.workspace).expanduser().is_dir():
+        problems.append(f"--workspace {args.workspace} is not a folder")
     if problems:
         print("Cannot start:\n" + "\n".join(f"  - {p}" for p in problems))
         return 1
@@ -155,7 +161,7 @@ def cmd_up(args) -> int:
     if not args.detach:
         orch = None
         if not args.no_orchestrator:
-            orch = subprocess.Popen(orchestrator_cmd(), cwd=ROOT, env=orchestrator_env(args.profile))
+            orch = subprocess.Popen(orchestrator_cmd(), cwd=ROOT, env=orchestrator_env(args.profile, args.workspace))
             print(f"orchestrator on {ORCH_URL}")
         try:
             return subprocess.call(cmd)
@@ -171,7 +177,7 @@ def cmd_up(args) -> int:
     print(f"started llama-swap (pid {proc.pid}), log: {LOG_FILE}")
     ok = True
     if not args.no_orchestrator:
-        orch = start_detached(orchestrator_cmd(), ORCH_LOG, cwd=ROOT, env=orchestrator_env(args.profile))
+        orch = start_detached(orchestrator_cmd(), ORCH_LOG, cwd=ROOT, env=orchestrator_env(args.profile, args.workspace))
         ORCH_PID_FILE.write_text(json.dumps({"pid": orch.pid, "profile": args.profile}))
         print(f"started orchestrator (pid {orch.pid}) on {ORCH_URL}, log: {ORCH_LOG}")
         if not wait_orchestrator(30):
@@ -301,5 +307,8 @@ def main(argv: list[str] | None = None, command: str | None = None) -> int:
         ap.add_argument("--no-orchestrator", action="store_true",
                         help="start only llama-swap (clients talk to the models directly)")
         ap.add_argument("--wait", type=float, default=180, help="seconds to wait for readiness (--detach)")
+        ap.add_argument("--workspace", "-w", default=os.environ.get("SMALLAGENT_WORKSPACE"),
+                        help="project folder the orchestrator indexes and plans in (default: "
+                             "found from the paths Continue sends)")
     args = ap.parse_args(argv)
     return {"up": cmd_up, "down": cmd_down, "status": cmd_status}[command](args)

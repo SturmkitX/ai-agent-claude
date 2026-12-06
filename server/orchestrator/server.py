@@ -9,6 +9,7 @@ Progress (route, timings) is streamed as chat text, because that is what Continu
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import time
@@ -23,20 +24,31 @@ from starlette.routing import Route
 
 from orchestrator import pipeline
 from orchestrator.config import ROOT, Settings
+from orchestrator.context.engine import ContextEngine
 from orchestrator.llm import LlamaSwap
 
 log = logging.getLogger("smallagent")
 
 
-def create_app(settings: Settings | None = None, llm: LlamaSwap | None = None) -> Starlette:
+def create_app(settings: Settings | None = None, llm: LlamaSwap | None = None,
+               engine: ContextEngine | None = None) -> Starlette:
     settings = settings or Settings.load()
 
     @asynccontextmanager
     async def lifespan(app):
         app.state.settings = settings
         app.state.llm = llm or LlamaSwap(settings.swap_url, settings.timeout_s)
+        app.state.engine = engine or ContextEngine(settings.index_dir, settings.workspace)
+        task = None
+        if settings.workspace is not None:
+            # Index the workspace in the background, so the first request doesn't wait for it.
+            ws = app.state.engine.workspace(settings.workspace)
+            task = asyncio.create_task(asyncio.to_thread(ws.refresh, True))
         yield
+        if task is not None and not task.done():
+            await asyncio.gather(task, return_exceptions=True)
         await app.state.llm.aclose()
+        app.state.engine.close()
 
     return Starlette(lifespan=lifespan, routes=[
         Route("/health", health),
@@ -47,14 +59,16 @@ def create_app(settings: Settings | None = None, llm: LlamaSwap | None = None) -
 
 async def health(request: Request) -> JSONResponse:
     running = await request.app.state.llm.running()
+    settings = request.app.state.settings
     return JSONResponse({"status": "ok", "llama_swap": bool(running) or None,
-                         "loaded": running, "profile": request.app.state.settings.profile})
+                         "loaded": running, "profile": settings.profile,
+                         "workspace": str(settings.workspace) if settings.workspace else None})
 
 
 MODEL_INFO = {
-    "smart": "triage, then plan -> subtasks -> verify (M4; answers directly until then)",
-    "quick": "one direct call to the agent model",
-    "plan": "returns a plan to review without running it (M4)",
+    "smart": "triage, then plan -> subtasks -> proposed diffs (nothing is written)",
+    "quick": "one direct call to the agent model, with context from the project",
+    "plan": "returns a plan to review without running it; send the same request to smart to run it",
 }
 
 
@@ -74,7 +88,7 @@ async def chat_completions(request: Request):
         return JSONResponse({"error": {"message": "'messages' must be a list"}}, status_code=400)
 
     settings: Settings = request.app.state.settings
-    events = pipeline.run(body, request.app.state.llm, settings)
+    events = pipeline.run(body, request.app.state.llm, settings, request.app.state.engine)
     model = pipeline.resolve_mode(body.get("model"))
     cid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
     if body.get("stream"):
@@ -157,8 +171,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=settings.port)
     args = ap.parse_args(argv)
     setup_logging()
-    log.info("orchestrator on http://%s:%d -> %s (profile %s, ctx %d)",
-             args.host, args.port, settings.swap_url, settings.profile, settings.ctx_tokens)
+    log.info("orchestrator on http://%s:%d -> %s (profile %s, ctx %d, workspace %s)",
+             args.host, args.port, settings.swap_url, settings.profile, settings.ctx_tokens,
+             settings.workspace)
     uvicorn.run(create_app(settings), host=args.host, port=args.port,
                 log_level="warning", access_log=False)
     return 0

@@ -1,0 +1,54 @@
+# M4 bench tasks: multi-file requests on the invoicer fixture (bench/tasks/repos/invoicer).
+# A task passes when, after its proposed diffs are applied to a fresh copy, the fixture's own
+# tests pass and its check script (bench/tasks/checks/<check>) exits 0.
+#
+# PLAN §9 asks for 20-30 tasks drawn from 2-3 real repos; this is the M4 subset (multi-file,
+# propose mode). M6 grows the suite.
+
+repo: repos/invoicer
+test: python -m pytest -q -p no:cacheprovider
+
+tasks:
+  - name: rename-symbol
+    kind: rename a symbol across files
+    request: Rename the function calc_total to compute_total everywhere, including the tests.
+    check: rename_symbol.py
+
+  - name: add-parameter
+    kind: add a parameter and update its callers
+    request: >-
+      Add a `currency` parameter to format_amount in invoicer/money.py. When it is given, put the
+      currency code after the number instead of the symbol, like "12.50 USD". Then make
+      render_line and render_invoice in invoicer/report.py pass the invoice's currency, except
+      for EUR invoices, which keep the € symbol.
+    check: add_parameter.py
+
+  - name: extract-constant
+    kind: move a value into a new module
+    request: >-
+      Move the hard-coded tax rate 0.2 in invoicer/totals.py into a constant TAX_RATE in a new
+      module invoicer/config.py, and use that constant in calc_tax.
+    check: extract_constant.py
+
+  - name: validation-and-test
+    kind: add input validation, plus a test
+    request: >-
+      Make LineItem in invoicer/models.py raise ValueError when quantity is negative, and add
+      a test for it in a new file tests/test_models.py.
+    check: validation_and_test.py
+
+  - name: report-discount
+    kind: change output, plus a test
+    request: >-
+      Show the invoice discount in render_invoice as a "Discount" line between Subtotal and
+      Total, formatted with render_line, but only when the discount is not zero. Add a test
+      for it in tests/test_report.py.
+    check: report_discount.py
+
+  - name: new-function-and-use
+    kind: add a function and use it in another module
+    request: >-
+      Add a function count_items(invoice) to invoicer/totals.py that returns the sum of the
+      quantities of all items, and use it in render_invoice to add an "Items: N" line after
+      the header.
+    check: new_function_and_use.py

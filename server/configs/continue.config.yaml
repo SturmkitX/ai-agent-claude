@@ -13,7 +13,7 @@ models:
   # chat. They are stripped from the history it sends to the model on later turns.
   - name: smallagent smart
     provider: openai
-    model: smart          # triage decides; the plan -> subtasks -> verify pipeline arrives in M4
+    model: smart          # triage decides: a quick answer, or plan -> subtasks -> proposed diffs
     apiBase: http://127.0.0.1:8700/v1
     apiKey: none
     roles: [chat]
@@ -44,7 +44,7 @@ models:
 
   - name: smallagent plan
     provider: openai
-    model: plan           # returns a plan to review (M4); answers directly until then
+    model: plan           # returns a plan to review; the same request to smart then runs it
     apiBase: http://127.0.0.1:8700/v1
     apiKey: none
     roles: [chat]

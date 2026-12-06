@@ -63,7 +63,7 @@ class LlamaSwap:
     def build_body(model: str, messages: list[dict], *, thinking: bool = False,
                    max_tokens: int | None = None, json_schema: dict | None = None,
                    grammar: str | None = None, sampling: dict | None = None,
-                   stream: bool = False) -> dict:
+                   stream: bool = False, extra: dict | None = None) -> dict:
         body: dict[str, Any] = {
             "model": model,
             "messages": messages,
@@ -79,6 +79,9 @@ class LlamaSwap:
             body["grammar"] = grammar
         for k, v in (sampling or {}).items():
             if k in SAMPLING_KEYS and v is not None:
+                body[k] = v
+        for k, v in (extra or {}).items():       # llama-server fields, e.g. thinking_budget_tokens
+            if v is not None:
                 body[k] = v
         return body
 

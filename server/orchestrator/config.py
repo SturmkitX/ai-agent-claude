@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 GRAMMARS_DIR = Path(__file__).resolve().parent / "grammars"
 ACTIVE_PROFILE_FILE = ROOT / "runtime" / "llama-swap.pid"
+INDEX_DIR = ROOT / "runtime" / "index"
 
 
 @dataclass
@@ -28,6 +29,18 @@ class Settings:
     progress: bool = True             # stream progress lines into the chat
     timeout_s: float = 900            # long prompts are slow on CPU / old GPUs
     profile: str | None = None
+    # Context engine (M3)
+    workspace: Path | None = None     # project root; else found from paths Continue sends
+    index_dir: Path = INDEX_DIR
+    code_context_tokens: int = 3000   # per subtask (profile `code_context_tokens`)
+    quick_context_tokens: int = 1500  # for quick answers: every prompt token costs time
+    # Planner and workers (M4)
+    plan_thinking: bool = True        # PLAN: the planner reasons
+    plan_thinking_budget: int = 384   # tokens of thinking; ~3.7 t/s on gpu-4g, so ~100 s
+    plan_context_tokens: int = 1500
+    plan_max_tokens: int = 1200       # thinking + the JSON plan
+    edit_max_tokens: int = 1200
+    plan_cache_s: float = 3600        # a `plan` result is reused by `smart` for this long
     extra: dict = field(default_factory=dict)
 
     @classmethod
@@ -45,8 +58,19 @@ class Settings:
             ctx = profile_agent_ctx(s.profile)
             if ctx:
                 s.ctx_tokens = ctx
+            s.code_context_tokens = profile_value(s.profile, "code_context_tokens", s.code_context_tokens)
         if "SMALLAGENT_CTX" in env:
             s.ctx_tokens = int(env["SMALLAGENT_CTX"])
+        if env.get("SMALLAGENT_WORKSPACE"):
+            s.workspace = Path(env["SMALLAGENT_WORKSPACE"]).expanduser().resolve()
+        if env.get("SMALLAGENT_INDEX_DIR"):
+            s.index_dir = Path(env["SMALLAGENT_INDEX_DIR"])
+        for key in ("code_context_tokens", "quick_context_tokens", "plan_thinking_budget",
+                    "plan_context_tokens", "plan_max_tokens", "edit_max_tokens"):
+            if f"SMALLAGENT_{key.upper()}" in env:
+                setattr(s, key, int(env[f"SMALLAGENT_{key.upper()}"]))
+        if "SMALLAGENT_PLAN_THINKING" in env:
+            s.plan_thinking = env["SMALLAGENT_PLAN_THINKING"] not in ("0", "false", "no")
         return s
 
 
@@ -63,6 +87,14 @@ def profile_agent_ctx(name: str) -> int | None:
         return int(load_profile(name)["models"]["agent"].get("ctx", 0)) or None
     except (SystemExit, Exception):
         return None
+
+
+def profile_value(name: str, key: str, default: int) -> int:
+    try:
+        from scripts.common import load_profile
+        return int(load_profile(name).get(key, default))
+    except (SystemExit, Exception):
+        return default
 
 
 def load_prompt(name: str) -> str:

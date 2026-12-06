@@ -1,0 +1,132 @@
+{
+  "repo": "C:\\Users\\Bogdan Rogoz\\Desktop\\ai-agent-claude\\server\\runtime\\bench-repos\\rich",
+  "commit": "3a109ccdffe5b2d0e30684a304fbd388e99ce57b",
+  "files": 526,
+  "lines_indexed": 70851,
+  "python_lines": 51670,
+  "chunks": 2952,
+  "index_s": 1.73,
+  "noop_refresh_ms": 110.8,
+  "query_ms": {
+    "median": 8.1,
+    "max": 31.2
+  },
+  "budget": 3000,
+  "rss_mb": {
+    "before": 98.1875,
+    "after": 109.32421875
+  },
+  "db_mb": 8.5,
+  "queries": [
+    {
+      "query": "How does Segment.split_cells handle double-width characters?",
+      "ms": 13.3,
+      "items": 9,
+      "tokens": 2947,
+      "top": [
+        "definition rich/segment.py:142 definition of Segment.split_cells",
+        "skeleton rich/segment.py:0 Segment",
+        "usages :0 `Segment.split_cells` is used in"
+      ]
+    },
+    {
+      "query": "Add a strip_trailing option to render_lines in console.py",
+      "ms": 31.2,
+      "items": 5,
+      "tokens": 2956,
+      "top": [
+        "definition rich/console.py:1339 definition of Console.render_lines",
+        "skeleton rich/console.py:0 outline",
+        "usages :0 `render_lines` is used in"
+      ]
+    },
+    {
+      "query": "Why does Console.print ignore the soft_wrap argument?",
+      "ms": 7.1,
+      "items": 10,
+      "tokens": 2970,
+      "top": [
+        "definition rich/console.py:1646 start of Console.print",
+        "usages :0 `Console.print` is used in",
+        "chunk CHANGELOG.md:1401"
+      ]
+    },
+    {
+      "query": "Explain how Live refreshes the screen",
+      "ms": 8.1,
+      "items": 9,
+      "tokens": 2988,
+      "top": [
+        "skeleton rich/live.py:0 Live",
+        "usages :0 `Live` is used in",
+        "chunk rich/live.py:57 Live.__init__"
+      ]
+    },
+    {
+      "query": "Add a `max_depth` parameter to Pretty and pass it to pretty_repr",
+      "ms": 11.1,
+      "items": 12,
+      "tokens": 2925,
+      "top": [
+        "definition rich/pretty.py:862 definition of pretty_repr",
+        "skeleton rich/pretty.py:0 Pretty",
+        "usages :0 `pretty_repr` is used in"
+      ]
+    },
+    {
+      "query": "fix the MarkupError raised for escaped closing tags",
+      "ms": 3.7,
+      "items": 9,
+      "tokens": 2949,
+      "top": [
+        "definition rich/errors.py:25 definition of MarkupError",
+        "usages :0 `MarkupError` is used in",
+        "chunk rich/markup.py:106 render"
+      ]
+    },
+    {
+      "query": "What does Table.add_row do with renderables that are None?",
+      "ms": 14.4,
+      "items": 8,
+      "tokens": 2985,
+      "top": [
+        "definition rich/table.py:412 definition of Table.add_row",
+        "skeleton rich/table.py:0 Table",
+        "usages :0 `Table.add_row` is used in"
+      ]
+    },
+    {
+      "query": "Rename Padding.unpack to Padding.parse_padding and update callers",
+      "ms": 6.3,
+      "items": 12,
+      "tokens": 2609,
+      "top": [
+        "definition rich/padding.py:60 definition of Padding.unpack",
+        "skeleton rich/padding.py:0 Padding",
+        "usages :0 `Padding.unpack` is used in"
+      ]
+    },
+    {
+      "query": "Where is the color system detected on Windows?",
+      "ms": 4.5,
+      "items": 8,
+      "tokens": 2870,
+      "top": [
+        "chunk rich/console.py:783 Console._detect_color_system",
+        "chunk docs/source/console.rst:1",
+        "chunk rich/console.py:575 Console"
+      ]
+    },
+    {
+      "query": "write tests for Text.wrap with justify='full'",
+      "ms": 8.0,
+      "items": 8,
+      "tokens": 2986,
+      "top": [
+        "definition rich/text.py:1185 definition of Text.wrap",
+        "usages :0 `Text.wrap` is used in",
+        "chunk tests/test_text.py:590 test_wrap_long_word_preceeded_by_word_of_full_line_length"
+      ]
+    }
+  ]
+}

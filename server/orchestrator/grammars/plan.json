@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "properties": {
+    "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "subtasks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "enum": ["t1", "t2", "t3", "t4", "t5", "t6"] },
+          "kind": { "type": "string", "enum": ["edit", "create", "test", "explain"] },
+          "goal": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "files": {
+            "type": "array", "maxItems": 2,
+            "items": { "type": "string", "minLength": 1, "maxLength": 160 }
+          },
+          "symbols": {
+            "type": "array", "maxItems": 6,
+            "items": { "type": "string", "minLength": 1, "maxLength": 80 }
+          },
+          "depends_on": {
+            "type": "array", "maxItems": 5,
+            "items": { "type": "string", "enum": ["t1", "t2", "t3", "t4", "t5", "t6"] }
+          },
+          "check": { "type": "string", "maxLength": 200 }
+        },
+        "required": ["id", "kind", "goal", "files", "symbols", "depends_on", "check"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["summary", "subtasks"],
+  "additionalProperties": false
+}
