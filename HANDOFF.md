@@ -14,9 +14,9 @@ plan first; it is the spec, and its milestones' "done when" criteria are the def
 | M2 orchestrator skeleton | done, except the in-editor check | `bench/results/m2.md` |
 | M3 context engine | done | `bench/results/m3.md`, `m3_context.json` |
 | M4 planner + subtasks + edits | done: 5/6 bench tasks pass on their latest run (from different runs; see m4.md) | `bench/results/m4.md`, `m4_bench*.json` |
-| M5 verify loop, escalation, apply mode | done in unit tests; **not run live yet** | `bench/results/m5.md` |
+| M5 verify loop, escalation, apply mode | done: **6/6 bench tasks in one live run**, one L0 fix; L1 not yet exercised live | `bench/results/m5.md`, `m5_bench.json` |
 | Skills (not in PLAN; asked for by the user) | done in unit tests | `bench/results/m5.md`, README "Skills" |
-| M6 benchmarks and quant tuning | **next** (first: the live M4/M5 bench) | — |
+| M6 benchmarks and quant tuning | **next** | — |
 
 Not verified, because they need the user in VS Code: chat and autocomplete in Continue,
 Continue against llama.vscode for autocomplete, peak memory with VS Code open, and `smart` /
@@ -167,10 +167,9 @@ with its raw output; read it first when a task fails).
 
 ## Next
 
-- **Run the live bench** (with the user's approval, ~1 h): `bench/run.py` on all six tasks with
-  M5 on. The fixture's `test` command now drives the verify loop. Look at `verify_ok` and
-  `max_escalation` in the JSON, and at L1 calls in `runtime/logs/bench.log`: does the 4B write
-  usable blocks with thinking on and no grammar? Record the results in m5.md.
+- **L1 is still unverified live**: no task needed it in the M5 bench (2026-12-08). Check it the
+  first time it fires (look for `fix L1` in `runtime/logs/bench.log`): does the 4B write usable
+  blocks with thinking on and no grammar? `bench/run.py --out NAME` keeps earlier results files.
 - Run it a few times to get a pass rate rather than one result per task (still open from M4).
 - Then M6 (PLAN §8): the quant grid, MTP, `-fa`, 2B vs 4B, plan reasoning on/off.
 - Not verified in VS Code: apply mode and `/undo` from Continue's chat, and skills from the chat.

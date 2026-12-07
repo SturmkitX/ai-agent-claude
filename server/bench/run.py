@@ -163,7 +163,7 @@ async def main_async(args) -> int:
     if not await llm.running() and not await _reachable(llm):
         print(f"llama-swap is not reachable at {settings.swap_url}: run `agentctl up --profile <name> --detach`")
         return 2
-    out_path = ROOT / "bench" / "results" / f"{args.suite}_bench.json"
+    out_path = ROOT / "bench" / "results" / f"{args.out or args.suite + '_bench'}.json"
     results = []
     try:
         for task in tasks:
@@ -172,7 +172,8 @@ async def main_async(args) -> int:
             results.append(r)
             print(f"   {'PASS' if r['pass'] else 'FAIL'} in {r['wall_s']} s; "
                   f"{r['subtasks_ok']}/{len(r['subtasks'])} subtasks; prompt {r['prompt_tokens']} tok, "
-                  f"generated {r['generated_tokens']} tok; files {r['files_changed']}", flush=True)
+                  f"generated {r['generated_tokens']} tok; files {r['files_changed']}; "
+                  f"own checks {r['verify'] or 'none'}; escalation {r['max_escalation']}", flush=True)
             if not r["pass"]:
                 print("   " + (r["check_out"] or r["tests_out"]).replace("\n", "\n   ")[-800:])
             out_path.write_text(json.dumps({"profile": settings.profile, "settings": {
@@ -198,6 +199,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--suite", default="m4")
     ap.add_argument("--task", action="append", help="run only this task (repeatable)")
+    ap.add_argument("--out", help="results file name in bench/results/, without .json "
+                                  "(default: <suite>_bench)")
     ap.add_argument("--baseline", action="store_true", help="check the untouched fixture: all should fail")
     args = ap.parse_args(argv)
     log_path = ROOT / "runtime" / "logs" / "bench.log"
