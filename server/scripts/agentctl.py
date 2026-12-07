@@ -10,8 +10,8 @@
     agentctl status                         loaded models, RAM / VRAM, orchestrator
     agentctl down                           stop everything
     agentctl serve                          run only the orchestrator, in the foreground
-
-Later milestones add: undo.
+    agentctl undo [--workspace DIR]         revert the last apply (--list, --id ID, --force)
+    agentctl skills [--workspace DIR]       list the skills the orchestrator would use
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts import (bench_hw, detect_hw, fetch_llamacpp, fetch_llamaswap,  # noqa: E402
-                     fetch_models, render_swap_config, stack)
+                     fetch_models, project_cmds, render_swap_config, stack)
 
 COMMANDS = {
     "detect": detect_hw.main,
@@ -35,6 +35,8 @@ COMMANDS = {
     "up": lambda a: stack.main(a, "up"),
     "down": lambda a: stack.main(a, "down"),
     "status": lambda a: stack.main(a, "status"),
+    "undo": project_cmds.undo_main,
+    "skills": project_cmds.skills_main,
     "serve": lambda a: __import__("orchestrator.server", fromlist=["main"]).main(a),
 }
 

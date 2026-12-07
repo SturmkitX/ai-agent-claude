@@ -375,7 +375,7 @@ def test_smart_plans_edits_and_proposes_diffs(fixture_ws):
     request = "Rename calc_total to compute_total everywhere"
     from orchestrator.context.ranker import parse_request
     events = asyncio.run(collect(pipeline.smart({}, request, fixture_ws, parse_request(request), llm,
-                                                Settings(plan_cache_s=0))))
+                                                Settings(plan_cache_s=0, verify=False))))
     result = next(e for e in events if isinstance(e, pipeline.Result))
     assert sorted(result.files) == ["invoicer/report.py", "invoicer/totals.py", "tests/test_totals.py"]
     for path, (_, new) in result.files.items():
@@ -419,7 +419,7 @@ def test_repeated_blocks_stop_generation_and_keep_the_good_ones(fixture_ws):
     fake = FakeModel(plan, {"t1": [rambling]})
     llm = LlamaSwap("http://swap", transport=httpx.MockTransport(fake.handler))
     events = asyncio.run(collect(pipeline.smart({}, "x", fixture_ws, parse_request("x"), llm,
-                                                Settings(plan_cache_s=0))))
+                                                Settings(plan_cache_s=0, verify=False))))
     result = next(e for e in events if isinstance(e, pipeline.Result))
     new = result.files["invoicer/report.py"][1]
     assert "calc_total" not in new and new.count("compute_total") == 2
@@ -485,7 +485,7 @@ def _import_case(fixture_ws, use_it: bool):
     fake = FakeModel(plan, {"t1": [bad, good]})
     llm = LlamaSwap("http://swap", transport=httpx.MockTransport(fake.handler))
     events = asyncio.run(collect(pipeline.smart({}, "x", fixture_ws, parse_request("x"), llm,
-                                                Settings(plan_cache_s=0))))
+                                                Settings(plan_cache_s=0, verify=False))))
     result = next(e for e in events if isinstance(e, pipeline.Result))
     return fake, events, result
 
@@ -533,7 +533,7 @@ def test_rambling_after_a_good_create_keeps_it(fixture_ws):
     fake = FakeModel(plan, {"t1": [out]})
     llm = LlamaSwap("http://swap", transport=httpx.MockTransport(fake.handler))
     events = asyncio.run(collect(pipeline.smart({}, "x", fixture_ws, parse_request("x"), llm,
-                                                Settings(plan_cache_s=0))))
+                                                Settings(plan_cache_s=0, verify=False))))
     result = next(e for e in events if isinstance(e, pipeline.Result))
     assert result.files["invoicer/config.py"] == (None, "TAX_RATE = 0.2\n")
     assert result.results[0].ok
@@ -551,7 +551,7 @@ def test_a_failing_later_block_is_left_out_with_a_warning(fixture_ws):
     fake = FakeModel(plan, {"t1": [out]})
     llm = LlamaSwap("http://swap", transport=httpx.MockTransport(fake.handler))
     events = asyncio.run(collect(pipeline.smart({}, "x", fixture_ws, parse_request("x"), llm,
-                                                Settings(plan_cache_s=0))))
+                                                Settings(plan_cache_s=0, verify=False))))
     result = next(e for e in events if isinstance(e, pipeline.Result))
     assert "def compute_total(" in result.files["invoicer/totals.py"][1]
     r = result.results[0]
@@ -571,7 +571,7 @@ def test_workers_see_the_users_request_verbatim(fixture_ws):
     fake = FakeModel(plan, {"t1": [edit]})
     llm = LlamaSwap("http://swap", transport=httpx.MockTransport(fake.handler))
     asyncio.run(collect(pipeline.smart({}, request, fixture_ws, parse_request(request), llm,
-                                       Settings(plan_cache_s=0))))
+                                       Settings(plan_cache_s=0, verify=False))))
     (call,) = [r for r in fake.requests if "grammar" in r]
     user = call["messages"][1]["content"]
     assert "for reference only" in user and request in user and "Do only this task." in user
@@ -593,7 +593,7 @@ def test_failed_subtask_skips_dependents(fixture_ws):
     fake = FakeModel(RENAME_PLAN, bad)
     llm = LlamaSwap("http://swap", transport=httpx.MockTransport(fake.handler))
     events = asyncio.run(collect(pipeline.smart({}, "rename", fixture_ws, parse_request("rename"), llm,
-                                                Settings(plan_cache_s=0))))
+                                                Settings(plan_cache_s=0, verify=False))))
     progress = [e.text for e in events if isinstance(e, pipeline.Progress)]
     assert any(p.startswith("✗ t1") for p in progress)
     assert any(p.startswith("✗ t2 skipped") for p in progress)
@@ -608,7 +608,7 @@ def test_replan_once_then_fail_clearly(fixture_ws):
     fake = FakeModel(bad_plan, {})
     llm = LlamaSwap("http://swap", transport=httpx.MockTransport(fake.handler))
     events = asyncio.run(collect(pipeline.smart({}, "do x", fixture_ws, parse_request("do x"), llm,
-                                                Settings(plan_cache_s=0))))
+                                                Settings(plan_cache_s=0, verify=False))))
     plan_calls = [r for r in fake.requests if "response_format" in r]
     assert len(plan_calls) == 2
     assert "rejected" in plan_calls[1]["messages"][1]["content"]
@@ -618,7 +618,7 @@ def test_replan_once_then_fail_clearly(fixture_ws):
 
 def test_plan_mode_then_smart_reuses_the_plan(fixture_ws, tmp_path):
     fake = FakeModel(RENAME_PLAN, RENAME_EDITS)
-    s = Settings(workspace=fixture_ws.root, index_dir=tmp_path / "idx2")
+    s = Settings(workspace=fixture_ws.root, index_dir=tmp_path / "idx2", verify=False)
     llm = LlamaSwap("http://swap", transport=httpx.MockTransport(fake.handler))
     pipeline._plan_cache = None
     msg = [{"role": "user", "content": "Rename calc_total to compute_total everywhere"}]

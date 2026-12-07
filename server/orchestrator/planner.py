@@ -196,12 +196,15 @@ def file_list(ws: Workspace, info: RequestInfo, pack_paths: list[str]) -> list[s
     return list(dict.fromkeys(out))[:MAX_LISTED_FILES]
 
 
-def build_messages(request: str, context: str, files: list[str], feedback: str = "") -> list[dict]:
+def build_messages(request: str, context: str, files: list[str], feedback: str = "",
+                   skills: str = "") -> list[dict]:
     parts = []
     if context:
         parts.append("Repository context:\n\n" + context)
     if files:
         parts.append("Files in the repository (most relevant first):\n" + "\n".join(files))
+    if skills:
+        parts.append(skills)
     parts.append("Request:\n" + request.strip())
     if feedback:
         parts.append(feedback)
@@ -211,7 +214,7 @@ def build_messages(request: str, context: str, files: list[str], feedback: str =
 
 
 async def make_plan(request: str, ws: Workspace, info: RequestInfo, llm: LlamaSwap,
-                    settings: Settings, overlay: Overlay | None = None) -> PlanResult:
+                    settings: Settings, overlay: Overlay | None = None, skills: str = "") -> PlanResult:
     pack = ws.gather(info, settings.plan_context_tokens)
     files = file_list(ws, info, pack.paths())
     context = pack.render()
@@ -220,7 +223,7 @@ async def make_plan(request: str, ws: Workspace, info: RequestInfo, llm: LlamaSw
     feedback = ""
     reasoning = 0
     for attempt in (1, 2):
-        messages = build_messages(request, context, files, feedback)
+        messages = build_messages(request, context, files, feedback, skills)
         log.info("plan attempt %d: ~%d prompt tokens", attempt,
                  sum(estimate_tokens(m["content"]) for m in messages))
         thinking = settings.plan_thinking

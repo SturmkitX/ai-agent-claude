@@ -10,7 +10,9 @@ propose mode on it, write the proposed files into the copy, then run the fixture
 the task's check script. Needs `agentctl up --profile <name> --detach` first.
 
 Metrics per task: pass, wall time, prompt and generated tokens, subtasks done, edit retries,
-model swaps (llama-swap loads during the task), how edits matched. Results go to
+model swaps (llama-swap loads during the task), how edits matched, whether the orchestrator's own
+checks passed (M5) and the escalation level each subtask reached. The pipeline always runs in
+propose mode here (SMALLAGENT_MODE is ignored), so the fixture copy is written only by this script. Results go to
 bench/results/<suite>_bench.json.
 """
 
@@ -117,7 +119,8 @@ async def run_task(suite: dict, task: dict, settings: Settings, llm: LlamaSwap) 
             hows[a.how] = hows.get(a.how, 0) + 1
         subtasks.append({"id": r.subtask.id, "kind": r.subtask.kind, "files": r.subtask.files,
                          "goal": r.subtask.goal, "ok": r.ok, "attempts": r.attempts,
-                         "error": r.error, "prompt_tokens_est": r.prompt_tokens})
+                         "error": r.error, "prompt_tokens_est": r.prompt_tokens,
+                         "escalation": r.level})
     plan = result.plan.to_dict() if result and result.plan else None
     return {
         "task": task["name"], "kind": task.get("kind", ""),
@@ -127,6 +130,9 @@ async def run_task(suite: dict, task: dict, settings: Settings, llm: LlamaSwap) 
         "subtasks": subtasks, "plan": plan, "edit_retries": retries, "matches": hows,
         "files_changed": sorted(files),
         "swaps": sorted(m for m, st in after.items() if before.get(m) != st and st == "ready"),
+        "verify_ok": (result.verify.ok if result and result.verify else None),
+        "verify": (result.verify.summary() if result and result.verify else ""),
+        "max_escalation": max((s["escalation"] for s in subtasks), default=0),
         "progress": progress,
     }
 
@@ -151,6 +157,8 @@ async def main_async(args) -> int:
     if args.baseline:
         return baseline(suite, tasks)
     settings = Settings.load()
+    settings.mode = "propose"          # this script writes the result into the copy itself
+    settings.skills_dir = None         # the user's own skills must not change bench results
     llm = LlamaSwap(settings.swap_url, settings.timeout_s)
     if not await llm.running() and not await _reachable(llm):
         print(f"llama-swap is not reachable at {settings.swap_url}: run `agentctl up --profile <name> --detach`")

@@ -66,7 +66,7 @@ async def health(request: Request) -> JSONResponse:
 
 
 MODEL_INFO = {
-    "smart": "triage, then plan -> subtasks -> proposed diffs (nothing is written)",
+    "smart": "triage, then plan -> subtasks -> checks -> diffs (written only in apply mode; /undo reverts)",
     "quick": "one direct call to the agent model, with context from the project",
     "plan": "returns a plan to review without running it; send the same request to smart to run it",
 }

@@ -1,4 +1,4 @@
-# Handoff: smallagent, after M4 (2026-12-06)
+# Handoff: smallagent, after M5 (2026-12-07)
 
 You are picking up a build that follows [architecture/PLAN.md](architecture/PLAN.md). Read the
 plan first; it is the spec, and its milestones' "done when" criteria are the definition of done.
@@ -14,7 +14,9 @@ plan first; it is the spec, and its milestones' "done when" criteria are the def
 | M2 orchestrator skeleton | done, except the in-editor check | `bench/results/m2.md` |
 | M3 context engine | done | `bench/results/m3.md`, `m3_context.json` |
 | M4 planner + subtasks + edits | done: 5/6 bench tasks pass on their latest run (from different runs; see m4.md) | `bench/results/m4.md`, `m4_bench*.json` |
-| M5 verify loop, escalation, apply mode | **next** | — |
+| M5 verify loop, escalation, apply mode | done in unit tests; **not run live yet** | `bench/results/m5.md` |
+| Skills (not in PLAN; asked for by the user) | done in unit tests | `bench/results/m5.md`, README "Skills" |
+| M6 benchmarks and quant tuning | **next** (first: the live M4/M5 bench) | — |
 
 Not verified, because they need the user in VS Code: chat and autocomplete in Continue,
 Continue against llama.vscode for autocomplete, peak memory with VS Code open, and `smart` /
@@ -54,14 +56,15 @@ cd server
 scripts/agentctl up --profile gpu-4g --detach --workspace PATH   # llama-swap :8080 + orchestrator :8700
 scripts/agentctl status                         # models, RAM (working sets), VRAM, orchestrator RSS
 scripts/agentctl down
-.venv/Scripts/python -m pytest -q               # 121 fast tests, ~5 s; no models needed
+.venv/Scripts/python -m pytest -q               # 150 fast tests, ~9 s; no models needed
 .venv/Scripts/python bench/context_bench.py     # M3: index + query timings on rich
 .venv/Scripts/python bench/run.py --baseline    # M4: every check must fail on the untouched fixture
 .venv/Scripts/python bench/run.py --task NAME   # M4: one task against the live stack (~5–20 min)
 ```
 
 `--workspace` (or `SMALLAGENT_WORKSPACE`) is the project the orchestrator indexes and plans
-against. Other `agentctl` commands: `detect`, `fetch-runtime`, `fetch-models`, `fetch-swap`,
+against. `agentctl undo -w PATH [--list|--id ID|--force]` reverts an apply; `agentctl skills -w
+PATH` lists skills. Other `agentctl` commands: `detect`, `fetch-runtime`, `fetch-models`, `fetch-swap`,
 `render`, `bench-hw`, `serve`. Logs are in `runtime/logs/`: `llama-swap.log`,
 `orchestrator.log`, `orchestrator.out.log`, and `bench.log` (every model call the bench made,
 with its raw output; read it first when a task fails).
@@ -77,13 +80,22 @@ with its raw output; read it first when a task fails).
 - `orchestrator/`
   - `server.py`: Starlette app; `/v1/models`, `/v1/chat/completions` (SSE and JSON), `/health`.
     The lifespan creates the `ContextEngine` and indexes the workspace in the background.
-  - `pipeline.py`: `run()` yields events (`Progress`, `Text`, `Done`, `Result`). Triage →
-    `quick()` (context + one call) or `smart()` (plan → subtasks → diffs → template report).
-    `plan` mode renders the plan and caches it (`PlanCache`, 1 h); `smart` reuses it.
+  - `pipeline.py`: `run()` yields events (`Progress`, `Text`, `Done`, `Result`). `/undo` →
+    `undo_text`. Triage → `quick()` (context + one call) or `smart()` (plan → subtasks →
+    `verify_and_fix` → `write_changes` in apply mode → diffs → template report). `plan` mode
+    renders the plan and caches it (`PlanCache`, 1 h); `smart` reuses it.
   - `planner.py`: `make_plan` (reasoning on, JSON schema, 2 attempts), `validate`, `topo_order`.
-  - `worker.py`: `run_subtask` (2 attempts), `build_messages` (what a subtask sees),
-    `target_view`, `generate_edits` (streamed, applies blocks as they arrive, stops early),
-    `edit_token_cap`.
+  - `worker.py`: `run_subtask` (2 attempts), `apply_output` (apply + import and syntax gates),
+    `fix_subtask` (one escalation step: L0 reasoning off, then L1 reasoning on without the
+    grammar), `build_messages` (what a subtask sees), `target_view`, `generate_edits` (streamed,
+    applies blocks as they arrive, stops early), `edit_token_cap`.
+  - `verify.py`: `syntax_errors`, `build_checks` (project commands, safe plan checks, skill
+    checks; `{files}`/`{tests}`), `affected_tests`, `Sandbox` (scratch copy), `Verifier`
+    (runs checks, drops ones that fail on the untouched project), `trim_output`, `attribute`.
+  - `checkpoint.py`: `apply_changes` (checkpoint, then write keeping line endings),
+    `undo`, `list_checkpoints`. State lives in `<project>/.smallagent/checkpoints/`.
+  - `skills.py`: `SKILL.md` parsing, `load_skills` (user then project), `select` (named /
+    triggers / paths, per stage), `render` (token budget), `strip_invocations`.
   - `edits.py`: SEARCH/REPLACE parsing and applying (`apply_block`, `apply_blocks`), `Overlay`
     (in-memory changes over the disk), `check_imports`, `unified_diff`.
   - `context/`: `index_fts.py` (SQLite FTS5 + symbols/refs/imports tables), `symbols_treesitter.py`,
@@ -96,7 +108,7 @@ with its raw output; read it first when a task fails).
     `plan.json`, `edits.gbnf`).
 - `bench/`: `run.py` (M4 tasks), `context_bench.py` (M3), `tasks/m4.yaml`,
   `tasks/repos/invoicer/` (fixture project), `tasks/checks/` (one check script per task).
-- `tests/`: `test_m0.py` … `test_m4.py`. `conftest.py` adds the `slow` marker. Model-facing tests
+- `tests/`: `test_m0.py` … `test_m5.py`. `conftest.py` adds the `slow` marker. Model-facing tests
   use a fake llama-swap through `httpx.MockTransport`; `test_m4.py`'s `FakeModel` answers plan and
   edit calls (streamed in 7-character pieces so markers split across chunks). Reuse it.
 
@@ -118,6 +130,13 @@ with its raw output; read it first when a task fails).
 9. **The smart report is a template**, not a model call.
 10. **Planning with reasoning costs 193–346 s per task**, 40–60 % of the wall time. Kept for
     now; M6 should measure reasoning off against the pass rate.
+11. **Checks run once on the whole change**, not per subtask (intermediate states break on
+    purpose); per subtask only the syntax and import gates run. (m5.md)
+12. **Checkpoints are file backups** in `.smallagent/checkpoints/`, not git stash/refs. (m5.md)
+13. **The L1 fix has no GBNF grammar** (deferring a grammar until after thinking is unverified
+    on b12930). Check `bench.log` for L1 calls in the first live bench. (m5.md)
+14. **Apply writes only complete, checked results**; plan `check`s run only if their program
+    is one the project's commands already use. (m5.md)
 
 ## Gotchas (each one cost time)
 
@@ -146,23 +165,15 @@ with its raw output; read it first when a task fails).
 - pytest uses `--basetemp=.pytest_tmp`. Starlette's TestClient warns about httpx; harmless.
 - Check new llama.cpp or llama-swap flags against `--help`; several changed since the plan.
 
-## Next: M5, verify loop, escalation, apply mode (PLAN §5.2 steps 4–5, §8)
+## Next
 
-Done when: "a failing check triggers a retry, then escalation, then a clear report; `apply`
-and `undo` work; no subtask ever sees another subtask's full transcript."
-
-- **Verify**: after a subtask's edits, run its `check` (the plan has one per subtask) or the
-  project's `commands` from `.smallagent.yaml` against the overlay. That needs the overlay
-  written to a scratch copy of the project (or a git worktree) with `timeouts_s`. A cheap
-  first gate before running anything: `ast.parse` / `py_compile` on changed Python files.
-- **Escalation**: on a failed check, retry with the failure output (L0 exists for apply
-  errors in `run_subtask`), then with reasoning on, then report. Keep each retry's prompt to the
-  subtask's own context.
-- **Apply / undo**: write the overlay to disk keeping each file's line endings (CRLF is common
-  on Windows checkouts), record a backup for `undo`. `ProjectConfig.mode` already reads
-  `propose|apply` from `.smallagent.yaml`. Then reconsider routing Continue's edit role.
-- Also worth doing: run the M4 bench a few times to get a pass rate rather than one result per
-  task.
+- **Run the live bench** (with the user's approval, ~1 h): `bench/run.py` on all six tasks with
+  M5 on. The fixture's `test` command now drives the verify loop. Look at `verify_ok` and
+  `max_escalation` in the JSON, and at L1 calls in `runtime/logs/bench.log`: does the 4B write
+  usable blocks with thinking on and no grammar? Record the results in m5.md.
+- Run it a few times to get a pass rate rather than one result per task (still open from M4).
+- Then M6 (PLAN §8): the quant grid, MTP, `-fa`, 2B vs 4B, plan reasoning on/off.
+- Not verified in VS Code: apply mode and `/undo` from Continue's chat, and skills from the chat.
 
 Questions still open from PLAN §10, for the user:
 - Which tree-sitter languages come next? (Python is done; the user's other code includes C and

@@ -160,8 +160,8 @@ A `smart` request that triage routes to the planner:
    edit is retried once with the error and the actual lines. Generation stops early when the
    model starts restating changes it already made. New imports of names a project module
    doesn't define are removed if unused (and reported), else sent back to the model.
-4. **Report**: one fenced `diff` per changed file and a short summary. **Nothing is written to
-   disk** (propose mode; `apply` and `undo` are M5).
+4. **Report**: one fenced `diff` per changed file and a short summary. In propose mode
+   nothing is written to disk (for checks, apply and undo, see M5 below).
 
 ```sh
 python bench/run.py --baseline     # sanity: every check fails on the untouched fixture
@@ -177,15 +177,79 @@ Planner and worker settings (`SMALLAGENT_*`): `PLAN_THINKING` (1/0), `PLAN_THINK
 `PLAN_CONTEXT_TOKENS`, `PLAN_MAX_TOKENS`, `CODE_CONTEXT_TOKENS` (default from the profile),
 `EDIT_MAX_TOKENS`.
 
+## M5: checks, escalation, apply and undo
+
+After the subtasks, a `smart` run checks its own change:
+
+1. **Syntax gate** (after every subtask, in process): changed Python files must parse. A change
+   that doesn't is an apply error, retried like a SEARCH miss.
+2. **Checks** (once, on the whole change): the project's `lint`, `typecheck` and `test`
+   commands from `.smallagent.yaml` (`format` is skipped: it rewrites files), the planner's
+   per-subtask `check` when it is a plain command using a program the project's commands
+   already use, and the `checks:` of active skills. They run in a scratch copy of the project
+   (without `.git`, `.venv` and other ignored folders), each with its `timeouts_s` (default 120 s).
+   `{files}` expands to the changed files and `{tests}` to the affected tests (changed test
+   files, and test files that import a changed module). Commands run without a shell (no pipes
+   or `;`), and `python` means the project's `.venv`/`venv` interpreter if there is one.
+   A command that already fails on the untouched project is dropped, with a note.
+3. **Escalation** on a failed check: the failure (first ~40 relevant lines) goes back to the
+   subtask whose files the output names (the latest one otherwise): **L0** reasoning off, then
+   **L1** reasoning on (`SMALLAGENT_FIX_THINKING_BUDGET`, 512). Each retry sees only that
+   subtask's own context, rebuilt from the current files, never another subtask's transcript.
+   When no retry is left, the report shows the failing command and its output (**L3**).
+4. **Apply mode** (`mode: apply` in `.smallagent.yaml`, or `SMALLAGENT_MODE=apply`): when every
+   subtask succeeded and the checks passed, the files are written, keeping each file's line
+   endings (CRLF stays CRLF). A checkpoint with the original bytes is saved first in
+   `.smallagent/checkpoints/` (git-ignored by its own `.gitignore`). If a file changed on disk
+   during the run, nothing is written. In propose mode (the default) nothing is ever written.
+
+```sh
+scripts/agentctl undo -w PATH            # revert the last apply (refuses if you edited the files since)
+scripts/agentctl undo -w PATH --list     # checkpoints, newest first
+scripts/agentctl undo -w PATH --id 2026  # a specific checkpoint (an id prefix is enough); --force to override
+```
+
+Sending `/undo` in the chat does the same for the workspace the orchestrator serves.
+`SMALLAGENT_VERIFY=0` turns the checks off (the syntax gate stays).
+
+## Skills
+
+A skill is reusable instructions in a `SKILL.md` with YAML front matter. Project skills live in
+`<project>/.smallagent/skills/<name>/SKILL.md` (commit them), user skills in
+`~/.smallagent/skills/<name>/SKILL.md` (`SMALLAGENT_SKILLS_DIR` moves them). A project skill
+overrides a user skill with the same name.
+
+```markdown
+---
+name: pytest-style
+description: How tests are written here
+triggers: [test, pytest]               # words in the request (or "re:<regex>")
+paths: ["tests/*.py"]                  # globs for the files in play
+stages: [plan, edit]                   # quick, plan, edit (default: all three)
+checks: ["python -m pytest -q {tests}"] # extra checks while the skill is active
+---
+- Use plain `assert`; one behaviour per test, named test_<function>_<case>.
+```
+
+Skills are picked by rules, never by a model call: named in the request (`/pytest-style add
+tests for calc_tax`), by a trigger word, or by a path glob matching a file the request or
+subtask touches. A planner skill is matched against the request, a subtask skill against the
+subtask's goal and files. Chosen skills share `SMALLAGENT_SKILL_TOKENS` (600) per prompt.
+A skill that doesn't fit is left out whole, and the log says so. Skill text goes into the user
+message, before the instruction, so system prompts stay the same and cacheable. A progress
+line and the report name the skills used. `scripts/agentctl skills -w PATH` lists what would
+be used.
+
 ## Layout
 
 ```
 profiles/      hardware profiles: models (repo, file, size, sha256), backends, threads
 configs/       llama-swap template, Continue config, llama.vscode settings
 scripts/       agentctl, detect_hw, fetch_llamacpp, fetch_llamaswap, fetch_models, bench_hw,
-               render_swap_config, stack, common
+               render_swap_config, stack, project_cmds (undo, skills), common
 orchestrator/  server (API + streaming), pipeline, triage, llm (llama-swap client), messages,
-               config, project (.smallagent.yaml), planner, worker, edits; prompts/, grammars/
+               config, project (.smallagent.yaml), planner, worker, edits, verify, checkpoint,
+               skills; prompts/, grammars/
 orchestrator/context/  index_fts, symbols_treesitter, skeleton, ranker, engine
 bench/         run.py (task bench), context_bench.py, fim_latency.py; tasks/; results/
 runtime/       downloaded llama.cpp builds (git-ignored)

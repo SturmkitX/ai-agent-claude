@@ -41,6 +41,13 @@ class Settings:
     plan_max_tokens: int = 1200       # thinking + the JSON plan
     edit_max_tokens: int = 1200
     plan_cache_s: float = 3600        # a `plan` result is reused by `smart` for this long
+    # Verify, escalation, apply (M5)
+    verify: bool = True               # run the project's checks on the proposed change
+    fix_thinking_budget: int = 512    # L1 retry: reasoning on, with this many thinking tokens
+    mode: str | None = None           # propose | apply; None: the project's .smallagent.yaml
+    # Skills
+    skills_dir: Path | None = None    # user skills; load() sets ~/.smallagent/skills
+    skill_tokens: int = 600           # all skills in one prompt share this budget
     extra: dict = field(default_factory=dict)
 
     @classmethod
@@ -66,11 +73,18 @@ class Settings:
         if env.get("SMALLAGENT_INDEX_DIR"):
             s.index_dir = Path(env["SMALLAGENT_INDEX_DIR"])
         for key in ("code_context_tokens", "quick_context_tokens", "plan_thinking_budget",
-                    "plan_context_tokens", "plan_max_tokens", "edit_max_tokens"):
+                    "plan_context_tokens", "plan_max_tokens", "edit_max_tokens",
+                    "fix_thinking_budget", "skill_tokens"):
             if f"SMALLAGENT_{key.upper()}" in env:
                 setattr(s, key, int(env[f"SMALLAGENT_{key.upper()}"]))
         if "SMALLAGENT_PLAN_THINKING" in env:
             s.plan_thinking = env["SMALLAGENT_PLAN_THINKING"] not in ("0", "false", "no")
+        if "SMALLAGENT_VERIFY" in env:
+            s.verify = env["SMALLAGENT_VERIFY"] not in ("0", "false", "no")
+        if env.get("SMALLAGENT_MODE") in ("propose", "apply"):
+            s.mode = env["SMALLAGENT_MODE"]
+        s.skills_dir = (Path(env["SMALLAGENT_SKILLS_DIR"]).expanduser() if env.get("SMALLAGENT_SKILLS_DIR")
+                        else Path.home() / ".smallagent" / "skills")
         return s
 
 

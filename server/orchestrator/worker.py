@@ -7,7 +7,12 @@ subtask's transcript, and never the conversation.
 
 Edits come back as SEARCH/REPLACE blocks constrained by grammars/edits.gbnf, which only allows
 the subtask's own files. If they don't apply, the error and the actual lines go back to the
-model once (L0 retry). Escalation with reasoning is M5.
+model once. Changed Python files must parse (the syntax gate), or that is an apply error too.
+
+When a check fails later (verify.py), `fix_subtask` sends the failure to the same subtask, with
+the subtask's own context rebuilt from the current files: L0 with reasoning off, then L1 with
+reasoning on (PLAN §5.2 step 4). The retry prompt never holds another subtask's transcript, nor
+this subtask's earlier attempts: its change is already in the files it is shown.
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ from orchestrator.edits import (REPLACE, Applied, EditError, Overlay, apply_bloc
 from orchestrator.llm import LlamaSwap, LLMError
 from orchestrator.messages import estimate_tokens
 from orchestrator.planner import Subtask
+from orchestrator.verify import syntax_errors
 
 log = logging.getLogger("smallagent")
 
@@ -49,6 +55,7 @@ class SubtaskResult:
     dropped: str = ""              # a later block that didn't apply and was left out
     notes: list[str] = field(default_factory=list)   # repairs made to the model's edit
     prompt_tokens: int = 0
+    level: int = 0                 # escalation steps used after checks failed (0, 1 = L0, 2 = L1)
 
 
 # --------------------------------------------------------------------------- target code
@@ -146,7 +153,8 @@ def edit_grammar(paths: list[str]) -> str:
 
 
 def build_messages(st: Subtask, ws: Workspace, overlay: Overlay, prior: list[SubtaskResult],
-                   settings: Settings, system: str, request: str = "") -> list[dict]:
+                   settings: Settings, system: str, request: str = "", skills: str = "",
+                   feedback: str = "") -> list[dict]:
     budget = settings.code_context_tokens
     target_budget = int(budget * TARGET_SHARE)
     per_file = target_budget // max(1, len(st.files))
@@ -165,7 +173,7 @@ def build_messages(st: Subtask, ws: Workspace, overlay: Overlay, prior: list[Sub
         extra = pack.render()
 
     deps = set(st.depends_on)
-    earlier = [r for r in prior if r.ok and r.summary]
+    earlier = [r for r in prior if r.ok and r.summary and r.subtask.id != st.id]
     history = [r.summary if r.subtask.id in deps else r.summary.split("\n", 1)[0] for r in earlier]
 
     parts = []
@@ -174,12 +182,16 @@ def build_messages(st: Subtask, ws: Workspace, overlay: Overlay, prior: list[Sub
     if history:
         parts.append("Earlier subtasks of this request:\n" + "\n".join(history))
     parts.append(("Files to change:\n\n" if st.kind != "explain" else "Code:\n\n") + "\n\n".join(targets))
+    if skills:
+        parts.append(skills)
     if request:
         # The planner's goal paraphrases the request and can lose exact names, formats and
         # examples (seen in the M4 bench). The request is short and from the user, so each
         # subtask gets it verbatim, as a reference.
         parts.append("The user's whole request, for reference only (other subtasks do the other "
                      "parts; keep its names and formats):\n" + trim_request(request))
+    if feedback:
+        parts.append(feedback)
     task = f"Task {st.id} ({st.kind}): {st.goal}"
     if st.symbols:
         task += f"\nSymbols: {', '.join(st.symbols)}"
@@ -200,12 +212,34 @@ def trim_request(request: str, max_tokens: int = 300) -> str:
     return text if len(text) <= max_chars else text[:max_chars] + " [...]"
 
 
+def apply_output(out: "EditOutput", st: Subtask, overlay: Overlay,
+                 max_tokens: int) -> tuple[list[Applied], list[str]]:
+    """Apply a generated edit to the overlay and run the gates (imports, syntax). Returns
+    (applied, notes about repairs); raises EditError with the overlay unchanged."""
+    if out.error is not None:
+        raise out.error
+    if not out.blocks:
+        raise EditError(f"the output was cut off at {max_tokens} tokens before a complete "
+                        "edit block" if out.finish == "length" else "no edit blocks in the output")
+    snap = overlay.snapshot()
+    applied = apply_blocks(overlay, out.blocks, allowed=set(st.files))
+    paths = sorted({a.path for a in applied})
+    bad, removed = check_imports(overlay, paths)
+    errors = [] if bad else syntax_errors({p: overlay.read(p) or "" for p in paths})
+    if bad or errors:
+        overlay.restore(snap)
+        raise EditError(bad or ("the changed code does not parse: " + "; ".join(errors)))
+    notes = [f"removed an import of {b.name}, which {b.module_file} does not define" for b in removed]
+    return applied, notes
+
+
 async def run_subtask(st: Subtask, ws: Workspace, overlay: Overlay, prior: list[SubtaskResult],
-                      llm: LlamaSwap, settings: Settings, request: str = "") -> SubtaskResult:
+                      llm: LlamaSwap, settings: Settings, request: str = "",
+                      skills: str = "") -> SubtaskResult:
     if st.kind == "explain":
-        return await _explain(st, ws, overlay, prior, llm, settings, request)
+        return await _explain(st, ws, overlay, prior, llm, settings, request, skills)
     res = SubtaskResult(st, ok=False)
-    messages = build_messages(st, ws, overlay, prior, settings, load_prompt("edit"), request)
+    messages = build_messages(st, ws, overlay, prior, settings, load_prompt("edit"), request, skills)
     res.prompt_tokens = sum(estimate_tokens(m["content"]) for m in messages)
     grammar = edit_grammar(st.files)
     max_tokens = edit_token_cap(st, overlay, settings)
@@ -220,20 +254,7 @@ async def run_subtask(st: Subtask, ws: Workspace, overlay: Overlay, prior: list[
         log.info("%s attempt %d: finish=%s stopped=%s timings=%s\n%s", st.id, attempt, out.finish,
                  out.stopped, out.timings, out.text)
         try:
-            if out.error is not None:
-                raise out.error
-            if not out.blocks:
-                raise EditError(f"the output was cut off at {max_tokens} tokens before a complete "
-                                "edit block" if out.finish == "length" else "no edit blocks in the output")
-            snap = overlay.snapshot()
-            res.applied = apply_blocks(overlay, out.blocks, allowed=set(st.files))
-            bad, removed = check_imports(overlay, sorted({a.path for a in res.applied}))
-            if bad:
-                overlay.restore(snap)
-                res.applied = []
-                raise EditError(bad)
-            res.notes = [f"removed an import of {b.name}, which {b.module_file} does not define"
-                         for b in removed]
+            res.applied, res.notes = apply_output(out, st, overlay, max_tokens)
         except EditError as e:
             res.error = str(e)
             log.info("%s attempt %d failed: %s", st.id, attempt, e)
@@ -252,6 +273,53 @@ async def run_subtask(st: Subtask, ws: Workspace, overlay: Overlay, prior: list[
         res.summary = change_summary(st, overlay, sorted({a.path for a in res.applied}))
         return res
     return res
+
+
+FIX_LEVELS = ("L0, reasoning off", "L1, reasoning on")
+
+
+async def fix_subtask(res: SubtaskResult, failure: str, ws: Workspace, overlay: Overlay,
+                      prior: list[SubtaskResult], llm: LlamaSwap, settings: Settings,
+                      request: str = "", skills: str = "") -> tuple[bool, str]:
+    """One escalation step for a subtask whose change failed a check: L0 (reasoning off) on the
+    first call, L1 (reasoning on) on the second. The prompt is the subtask's own context,
+    rebuilt from the current files (which already hold its change), plus the failure output.
+    Returns (whether a fix was applied, what went wrong otherwise); `res` is updated in place.
+    The overlay is left unchanged when no fix applies."""
+    st = res.subtask
+    if res.level >= len(FIX_LEVELS):
+        return False, "no escalation level left"
+    level = res.level
+    res.level += 1
+    thinking = level == 1
+    feedback = (f"Your change for task {st.id} is already in the files above, but a check failed:\n"
+                f"```\n{failure.strip()}\n```\nFix the cause of this failure in the files you may "
+                "change. Write only the SEARCH/REPLACE blocks for the fix.")
+    messages = build_messages(st, ws, overlay, prior, settings, load_prompt("edit"), request,
+                              skills, feedback)
+    max_tokens = edit_token_cap(st, overlay, settings)
+    try:
+        # L1 has no grammar: whether llama-server applies a GBNF grammar only after thinking
+        # (as it does for a JSON schema) is unverified, and the applier checks the paths anyway.
+        out = await generate_edits(llm, settings, messages, None if thinking else edit_grammar(st.files),
+                                   max_tokens, overlay, set(st.files), thinking=thinking,
+                                   thinking_budget=settings.fix_thinking_budget)
+    except LLMError as e:
+        return False, f"model call failed: {e}"
+    res.timings.append(out.timings)
+    res.attempts += 1
+    log.info("%s fix %s: finish=%s stopped=%s timings=%s\n%s", st.id, FIX_LEVELS[level], out.finish,
+             out.stopped, out.timings, out.text)
+    try:
+        applied, notes = apply_output(out, st, overlay, max_tokens)
+    except EditError as e:
+        return False, f"the fix could not be applied: {e}"
+    if not any(a.how not in ("already", "noop") for a in applied):
+        return False, "the fix changed nothing"
+    res.applied += applied
+    res.notes += notes
+    res.summary = change_summary(st, overlay, sorted({a.path for a in res.applied}))
+    return True, ""
 
 
 @dataclass
@@ -273,8 +341,9 @@ def edit_token_cap(st: Subtask, overlay: Overlay, settings: Settings) -> int:
     return max(256, min(settings.edit_max_tokens, 200 + 2 * target))
 
 
-async def generate_edits(llm: LlamaSwap, settings: Settings, messages: list[dict], grammar: str,
-                         max_tokens: int, overlay: Overlay, allowed: set[str]) -> EditOutput:
+async def generate_edits(llm: LlamaSwap, settings: Settings, messages: list[dict], grammar: str | None,
+                         max_tokens: int, overlay: Overlay, allowed: set[str], thinking: bool = False,
+                         thinking_budget: int = 0) -> EditOutput:
     """Stream the edit, checking each block as it completes against a scratch copy of the
     overlay. Stop as soon as a block fails, or changes nothing because its change is already
     made: small models tend to restate their edits instead of stopping, and every token costs
@@ -284,8 +353,10 @@ async def generate_edits(llm: LlamaSwap, settings: Settings, messages: list[dict
     good: list = []
     seen = 0
     out = EditOutput("", [], None)
-    stream = llm.stream_chat(settings.agent_model, messages, thinking=False, max_tokens=max_tokens,
-                             grammar=grammar, sampling=EDIT_SAMPLING)
+    stream = llm.stream_chat(settings.agent_model, messages, thinking=thinking,
+                             max_tokens=max_tokens + (thinking_budget if thinking else 0),
+                             grammar=grammar, sampling=EDIT_SAMPLING,
+                             extra={"thinking_budget_tokens": thinking_budget} if thinking else None)
     try:
         async for d in stream:
             text += d.content
@@ -331,9 +402,9 @@ async def generate_edits(llm: LlamaSwap, settings: Settings, messages: list[dict
 
 
 async def _explain(st: Subtask, ws: Workspace, overlay: Overlay, prior: list[SubtaskResult],
-                   llm: LlamaSwap, settings: Settings, request: str = "") -> SubtaskResult:
+                   llm: LlamaSwap, settings: Settings, request: str = "", skills: str = "") -> SubtaskResult:
     res = SubtaskResult(st, ok=False, attempts=1)
-    messages = build_messages(st, ws, overlay, prior, settings, load_prompt("quick"), request)
+    messages = build_messages(st, ws, overlay, prior, settings, load_prompt("quick"), request, skills)
     res.prompt_tokens = sum(estimate_tokens(m["content"]) for m in messages)
     try:
         r = await llm.chat(settings.agent_model, messages, thinking=False,
