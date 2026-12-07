@@ -110,10 +110,13 @@ async def run_task(suite: dict, task: dict, settings: Settings, llm: LlamaSwap) 
     prompt = gen = retries = 0
     hows: dict[str, int] = {}
     subtasks = []
+    plan_prompt = sum(int(t.get("prompt_n") or 0) for t in (result.plan_timings if result else []))
+    plan_gen = sum(int(t.get("predicted_n") or 0) for t in (result.plan_timings if result else []))
     for r in (result.results if result else []):
         for t in r.timings:
             prompt += int(t.get("prompt_n") or 0)
-            gen += int(t.get("predicted_n") or 0)
+            # a stream we stopped early has no timings, only an estimate
+            gen += int(t.get("predicted_n") or t.get("predicted_n_est") or 0)
         retries += max(0, r.attempts - 1)
         for a in r.applied:
             hows[a.how] = hows.get(a.how, 0) + 1
@@ -126,6 +129,7 @@ async def run_task(suite: dict, task: dict, settings: Settings, llm: LlamaSwap) 
         "task": task["name"], "kind": task.get("kind", ""),
         "pass": checks["tests_ok"] and checks["check_ok"], **checks,
         "wall_s": round(wall, 1), "prompt_tokens": prompt, "generated_tokens": gen,
+        "plan_prompt_tokens": plan_prompt, "plan_generated_tokens": plan_gen,
         "subtasks_ok": sum(1 for s in subtasks if s["ok"]),
         "subtasks": subtasks, "plan": plan, "edit_retries": retries, "matches": hows,
         "files_changed": sorted(files),
@@ -163,7 +167,8 @@ async def main_async(args) -> int:
     if not await llm.running() and not await _reachable(llm):
         print(f"llama-swap is not reachable at {settings.swap_url}: run `agentctl up --profile <name> --detach`")
         return 2
-    out_path = ROOT / "bench" / "results" / f"{args.out or args.suite + '_bench'}.json"
+    out_path = results_path(args.out or args.suite + "_bench")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     results = []
     try:
         for task in tasks:
@@ -178,13 +183,22 @@ async def main_async(args) -> int:
                 print("   " + (r["check_out"] or r["tests_out"]).replace("\n", "\n   ")[-800:])
             out_path.write_text(json.dumps({"profile": settings.profile, "settings": {
                 "plan_thinking": settings.plan_thinking, "plan_thinking_budget": settings.plan_thinking_budget,
-                "code_context_tokens": settings.code_context_tokens}, "results": results},
-                indent=2), encoding="utf-8")
+                "code_context_tokens": settings.code_context_tokens}, "complete": len(results) == len(tasks),
+                "results": results}, indent=2), encoding="utf-8")
     finally:
         await llm.aclose()
     passed = sum(r["pass"] for r in results)
     print(f"\n{passed}/{len(results)} passed; wrote {out_path}")
     return 0
+
+
+def results_path(out: str) -> Path:
+    """`--out`: a bare name goes to bench/results/<name>.json; anything with a folder or a
+    .json suffix is a path of its own (the sweep gives each run its own file)."""
+    if "/" in out or "\\" in out or out.endswith(".json"):
+        p = Path(out)
+        return p if p.suffix == ".json" else p.with_suffix(".json")
+    return ROOT / "bench" / "results" / f"{out}.json"
 
 
 async def _reachable(llm: LlamaSwap) -> bool:
@@ -201,9 +215,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--task", action="append", help="run only this task (repeatable)")
     ap.add_argument("--out", help="results file name in bench/results/, without .json "
                                   "(default: <suite>_bench)")
+    ap.add_argument("--work-dir", help="where task copies and indexes go (default: runtime/bench-work); "
+                                       "parallel runs need one each")
+    ap.add_argument("--log", help="model-call log (default: runtime/logs/bench.log)")
     ap.add_argument("--baseline", action="store_true", help="check the untouched fixture: all should fail")
     args = ap.parse_args(argv)
-    log_path = ROOT / "runtime" / "logs" / "bench.log"
+    global WORK_DIR
+    if args.work_dir:
+        WORK_DIR = Path(args.work_dir).resolve()
+    log_path = Path(args.log) if args.log else ROOT / "runtime" / "logs" / "bench.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.FileHandler(log_path, encoding="utf-8")])

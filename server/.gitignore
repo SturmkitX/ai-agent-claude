@@ -9,3 +9,4 @@ models/
 *.partial
 .pytest_tmp/
 *.egg-info/
+dist/

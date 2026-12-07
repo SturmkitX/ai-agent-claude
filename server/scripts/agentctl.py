@@ -12,6 +12,7 @@
     agentctl serve                          run only the orchestrator, in the foreground
     agentctl undo [--workspace DIR]         revert the last apply (--list, --id ID, --force)
     agentctl skills [--workspace DIR]       list the skills the orchestrator would use
+    agentctl bundle                         pack the project for a rented GPU machine (M6 sweep)
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scripts import (bench_hw, detect_hw, fetch_llamacpp, fetch_llamaswap,  # noqa: E402
+from scripts import (bench_hw, cloud_bundle, detect_hw, fetch_llamacpp, fetch_llamaswap,  # noqa: E402
                      fetch_models, project_cmds, render_swap_config, stack)
 
 COMMANDS = {
@@ -37,6 +38,7 @@ COMMANDS = {
     "status": lambda a: stack.main(a, "status"),
     "undo": project_cmds.undo_main,
     "skills": project_cmds.skills_main,
+    "bundle": cloud_bundle.main,
     "serve": lambda a: __import__("orchestrator.server", fromlist=["main"]).main(a),
 }
 

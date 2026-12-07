@@ -240,6 +240,24 @@ message, before the instruction, so system prompts stay the same and cacheable. 
 line and the report name the skills used. `scripts/agentctl skills -w PATH` lists what would
 be used.
 
+## M6: the sweep (pass rate per model, quant and setting)
+
+`bench/sweep.py` runs the bench for every config in `bench/sweep/m6.yaml` (the 4B quant grid,
+2B, plan reasoning off, `-fa off`), several times and several at once. Each job starts its own
+llama-server, so no llama-swap or orchestrator is needed. Pass rates don't depend on the
+hardware, so a rented GPU can measure them. `report --hw bench/results/hw.json` turns the
+token counts into estimated wall times on this laptop.
+
+```sh
+scripts/agentctl bundle                                   # pack for a rented machine
+python bench/sweep.py fetch  bench/sweep/m6.yaml           # models, sha256 from Hugging Face
+python bench/sweep.py run    bench/sweep/m6.yaml --runs 3 --parallel 4
+python bench/sweep.py report bench/sweep/m6.yaml --hw bench/results/hw.json
+```
+
+Step by step for vast.ai or similar: [bench/sweep/CLOUD.md](bench/sweep/CLOUD.md)
+(`scripts/cloud/setup.sh`, then `scripts/cloud/run.sh`).
+
 ## Layout
 
 ```

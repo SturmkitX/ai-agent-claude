@@ -30,7 +30,9 @@ MAX_LISTED_FILES = 60
 
 
 class PlanError(Exception):
-    pass
+    def __init__(self, message: str, timings: list[dict] | None = None):
+        super().__init__(message)
+        self.timings = timings or []      # the model calls spent before planning gave up
 
 
 @dataclass
@@ -236,7 +238,7 @@ async def make_plan(request: str, ws: Workspace, info: RequestInfo, llm: LlamaSw
                                extra={"thinking_budget_tokens": settings.plan_thinking_budget}
                                if thinking else None)
         except LLMError as e:
-            raise PlanError(f"the planning call failed: {e}") from e
+            raise PlanError(f"the planning call failed: {e}", timings) from e
         timings.append(r.timings)
         reasoning += len(r.reasoning)
         log.info("plan attempt %d: finish=%s timings=%s reasoning=%d chars\n%s", attempt,
@@ -258,7 +260,7 @@ async def make_plan(request: str, ws: Workspace, info: RequestInfo, llm: LlamaSw
                     + "\nFix these problems.")
         log.info("plan rejected: %s", problems)
     raise PlanError(feedback.replace("Your previous plan was rejected", "The plan was rejected twice")
-                    .replace("\nFix these problems.", ""))
+                    .replace("\nFix these problems.", ""), timings)
 
 
 def _replace(settings: Settings, **kw) -> Settings:

@@ -171,7 +171,18 @@ with its raw output; read it first when a task fails).
   first time it fires (look for `fix L1` in `runtime/logs/bench.log`): does the 4B write usable
   blocks with thinking on and no grammar? `bench/run.py --out NAME` keeps earlier results files.
 - Run it a few times to get a pass rate rather than one result per task (still open from M4).
-- Then M6 (PLAN §8): the quant grid, MTP, `-fa`, 2B vs 4B, plan reasoning on/off.
+- **M6 sweep, ready to run, not yet run**: `bench/sweep.py` + `bench/sweep/m6.yaml` (11 configs:
+  the 4B quants IQ4_XS..Q8_0, plan reasoning off, `-fa off`, 2B Q6_K/Q8_0) measure pass rates.
+  The user plans to run it on a rented 3090 (`agentctl bundle`, then `scripts/cloud/setup.sh`
+  and `scripts/cloud/run.sh`, see `bench/sweep/CLOUD.md`). Pass rates transfer; speed doesn't.
+  `report --hw bench/results/hw.json` estimates wall time on the laptop from the token counts.
+  Then confirm the chosen configs with real local runs. `setup.sh` has only been
+  syntax-checked, never run on Linux. The plumbing is tested with a fake llama-server
+  (`tests/test_sweep.py`).
+- M0 found that on this laptop the CPU and Vulkan generate faster than CUDA (6.2 vs 3.6 tok/s;
+  prompt processing is the other way round, 27 vs 45). The bench is generation-heavy, so the
+  `--hw` estimates may favour a CPU or Vulkan agent: measure that locally.
+- Not in the sweep: MTP (speed only; no model file chosen yet), more bench tasks (6 is coarse).
 - Not verified in VS Code: apply mode and `/undo` from Continue's chat, and skills from the chat.
 
 Questions still open from PLAN §10, for the user:

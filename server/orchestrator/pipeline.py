@@ -67,6 +67,7 @@ class Result:
     verify: VerifyResult | None = None             # the last check run, if any ran
     checkpoint: Checkpoint | None = None           # set when apply mode wrote the files
     skills: list[str] = field(default_factory=list)
+    plan_timings: list[dict[str, Any]] = field(default_factory=list)   # empty for a cached plan
 
 
 Event = Progress | Text | Done | Result
@@ -288,6 +289,7 @@ async def smart(body: dict, request: str, ws: Workspace, info: RequestInfo, llm:
     cache = plan_cache(settings)
     key = PlanCache.key(str(ws.root), instruction)
     plan = None if plan_only else cache.get(key)
+    plan_timings: list[dict[str, Any]] = []
     if plan is not None:
         yield Progress(f"using the plan from the earlier `plan` request: {len(plan.subtasks)} subtasks")
     else:
@@ -297,9 +299,10 @@ async def smart(body: dict, request: str, ws: Workspace, info: RequestInfo, llm:
         except PlanError as e:
             yield Text(f"**smallagent:** couldn't make a usable plan: {e}\n\n"
                        "Try a narrower request, name the files involved, or use the quick model.")
+            yield Result({}, None, [], skills=used_skills, plan_timings=e.timings)
             yield Done()
             return
-        plan = pr.plan
+        plan, plan_timings = pr.plan, pr.timings
         t = _sum_timings(pr.timings)
         yield Progress(f"plan: {len(plan.subtasks)} subtasks in {time.monotonic() - t0:.0f} s"
                        + (f" ({pr.attempts} attempts)" if pr.attempts > 1 else "")
@@ -311,7 +314,7 @@ async def smart(body: dict, request: str, ws: Workspace, info: RequestInfo, llm:
         cache.put(key, plan)
         yield Text(plan.render() + "\n\nNothing was changed. Send the same request to "
                    "`smart` to carry out this plan.\n")
-        yield Result({}, plan, [], skills=used_skills)
+        yield Result({}, plan, [], skills=used_skills, plan_timings=plan_timings)
         yield Done()
         return
 
@@ -366,7 +369,7 @@ async def smart(body: dict, request: str, ws: Workspace, info: RequestInfo, llm:
         yield Text(f"```diff\n{unified_diff(path, old, new)}```\n\n")
     yield Text(report(plan, results, changed, time.monotonic() - t0, verification, notes,
                       checkpoint, apply_note, used_skills))
-    yield Result(changed, plan, results, verification, checkpoint, used_skills)
+    yield Result(changed, plan, results, verification, checkpoint, used_skills, plan_timings)
     yield Done()
 
 

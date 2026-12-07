@@ -1,0 +1,62 @@
+# M6 quality sweep: the bench pass rate of each model / quant / setting (PLAN §4, §8).
+#
+#   python bench/sweep.py fetch  bench/sweep/m6.yaml            # download the models (verified)
+#   python bench/sweep.py run    bench/sweep/m6.yaml --runs 3 --parallel 4
+#   python bench/sweep.py report bench/sweep/m6.yaml [--hw bench/results/hw.json]
+#
+# This measures what the hardware doesn't change: whether the task passes. Same model file,
+# same llama.cpp tag, same prompts and sampling give the same behaviour on a rented 3090 as on
+# a laptop. Speed does depend on the hardware: measure it on the target machine (bench_hw.py),
+# and `report --hw` turns each config's token counts into an estimated wall time there.
+#
+# Each config: a model (<hf repo>/<file>), optional `args` (replace the default llama-server
+# args), `extra_args` (appended), `env` (SMALLAGENT_* orchestrator settings for that config).
+# Models are fetched from Hugging Face and checked against the sha256 Hugging Face publishes.
+
+suite: m4                         # bench/tasks/<suite>.yaml
+llama_cpp_tag: b12930             # what the local results were measured with
+
+defaults:
+  # The agent role of configs/llama-swap.template.yaml, without the Windows-only memory flags.
+  args: >-
+    -c 8192 -np 1 -ngl 99 -t 4 -b 512 -ub 256 -fa on -ctk q8_0 -ctv q8_0
+    --cache-reuse 256 -ctxcp 4 --jinja --no-webui
+  env:
+    SMALLAGENT_CTX: "8192"
+    SMALLAGENT_CODE_CONTEXT_TOKENS: "3000"
+
+configs:
+  # --- the 4B quant grid (PLAN §4), plan reasoning on (the current default)
+  - name: 4b-ud-q4kxl             # gpu-4g default today
+    model: unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-UD-Q4_K_XL.gguf
+  - name: 4b-iq4xs                # cpu-4g default today
+    model: unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-IQ4_XS.gguf
+  - name: 4b-q4km
+    model: unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_K_M.gguf
+  - name: 4b-q5km                 # cpu-8g default today
+    model: unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q5_K_M.gguf
+  - name: 4b-q6k
+    model: unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q6_K.gguf
+  - name: 4b-q8                   # the ceiling: how much do the small quants lose?
+    model: unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q8_0.gguf
+
+  # --- planning without reasoning (decision 10 in HANDOFF: it costs 40-60 % of the wall time)
+  - name: 4b-ud-q4kxl-noreason
+    model: unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-UD-Q4_K_XL.gguf
+    env: { SMALLAGENT_PLAN_THINKING: "0" }
+
+  # --- flash attention off (needs an f16 KV cache); mostly a speed question, checked for quality
+  - name: 4b-ud-q4kxl-fa-off
+    model: unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-UD-Q4_K_XL.gguf
+    args: >-
+      -c 8192 -np 1 -ngl 99 -t 4 -b 512 -ub 256 -fa off
+      --cache-reuse 256 -ctxcp 4 --jinja --no-webui
+
+  # --- the low-RAM fallback (PLAN §3: 2B vs 4B)
+  - name: 2b-q6k
+    model: unsloth/Qwen3.5-2B-GGUF/Qwen3.5-2B-Q6_K.gguf
+  - name: 2b-q6k-noreason
+    model: unsloth/Qwen3.5-2B-GGUF/Qwen3.5-2B-Q6_K.gguf
+    env: { SMALLAGENT_PLAN_THINKING: "0" }
+  - name: 2b-q8
+    model: unsloth/Qwen3.5-2B-GGUF/Qwen3.5-2B-Q8_0.gguf
